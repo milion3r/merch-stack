@@ -216,7 +216,39 @@
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- 6. TRADEMARK CHECKING — DARMOWY SYSTEM
+ 6. OXYLABS AMAZON SCRAPER — ALTERNATYWNE API
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+6.1 Status: DOKUMENTACJA GOTOWA, NIE ZAIMPLEMENTOWANO
+6.2 Pełna dokumentacja API w Genie spell:
+  H:\Github\orchestration\automagik-forge\.genie\spells\oxylabs-amazon-scraper.md
+6.3 Plan workflow (niche validation, competitor monitoring, price tracking):
+  H:\Docker-repo\Prefect-ai-stack\flows\OXYLABS_WORKFLOW_PLAN.md
+
+6.4 Dostępne API sources (6):
+  - amazon_search     → wyszukiwanie produktów po keyword
+  - amazon_product    → szczegóły produktu po ASIN (BSR, seller, reviews)
+  - amazon_pricing    → porównanie ofert wielu sprzedawców
+  - amazon_sellers    → informacje o sprzedawcy
+  - amazon_bestsellers → ranking bestsellerów w kategorii
+  - amazon (generic)  → dowolna strona Amazon po URL
+
+6.5 Auth: Basic Auth (OXYLABS_USERNAME:OXYLABS_PASSWORD)
+  Base URL: https://realtime.oxylabs.io/v1/queries
+  Credentials w .env (Prefect-ai-stack)
+  Rate limit skonfigurowany: config.py linia 75 (5 req/s, burst 10)
+
+6.6 Koszty: ~$50/month za 10,000 requestów (RapidAPI)
+  Darmowy trial: 5,000 requestów
+  Dashboard: https://dashboard.oxylabs.io
+
+6.7 Planowana integracja: Oxylabs jako FALLBACK gdy OpenClaw nie daje rady
+  (CAPTCHA, rate limit, blokada) — fallback chain w config.py:
+  OpenClaw (free) → Oxylabs (paid) → Apify (paid)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 7. TRADEMARK CHECKING — DARMOWY SYSTEM
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 6.1 Implementacja: Free 193-brand blacklist + heurystyki
@@ -232,24 +264,24 @@
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- 7. MARVIN AI & CONTROLFLOW — INTELIGENTNE WORKFLOW
+ 8. MARVIN AI & CONTROLFLOW — INTELIGENTNE WORKFLOW
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-7.1 Marvin AI (marvin-ai):
+8.1 Marvin AI (marvin-ai):
   - Keyword discovery — generowanie kreatywnych keyword kombinacji
   - Quality gate — ocena jakości produktów (1-10)
   - Decision making — co scrapować następne w cyklu 24/7
   - Trendy sezonowe — analiza czasu roku, świąt, eventów
   - Model: OpenAI GPT (via Marvin library)
 
-7.2 ControlFlow:
+8.2 ControlFlow:
   - Multi-agent orchestration framework
   - Agent Planner — AI planuje akcje scrapingu
   - Agent Executor — wykonuje akcje przez OpenClaw
   - State machine: plan → execute → evaluate → plan
   - Autonomiczne decyzje bez interwencji człowieka
 
-7.3 Google Trends (trendspyg):
+8.3 Google Trends (trendspyg):
   - Darmowa biblioteka do Google Trends
   - Analiza popularności keywords w czasie
   - Wykrywanie wschodzących trendów
@@ -257,10 +289,10 @@
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- 8. SELF-HEALING & 24/7 MECHANIZMY
+ 9. SELF-HEALING & 24/7 MECHANIZMY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-8.1 Circuit Breaker (3 stany):
+9.1 Circuit Breaker (3 stany):
   CLOSED → normalna praca, zlicza błędy
   OPEN → za dużo błędów, blokuje requesty, czeka na recovery
   HALF-OPEN → próbuje 1 request, jeśli OK → CLOSED, jeśli fail → OPEN
@@ -287,10 +319,10 @@
 
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- 9. MONITORING RASPBERRY PI — GRAFANA DASHBOARD
+ 10. MONITORING RASPBERRY PI — GRAFANA DASHBOARD
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-9.1 Architektura monitoringu:
+10.1 Architektura monitoringu:
   Pi (clawd) <-SSH<- PyInvoke API → /pi/metrics → Prometheus → Grafana
 
 9.2 Metryki zbierane co 30s:
