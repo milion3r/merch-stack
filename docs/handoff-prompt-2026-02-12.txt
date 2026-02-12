@@ -1,0 +1,501 @@
+================================================================================
+ PROMPT WDROŻENIOWY — KONTYNUACJA SESJI AMAZON MERCH SCRAPING ECOSYSTEM
+ Przygotowany: 2026-02-12 | Przez: GitHub Copilot CLI (sesja ef8014d7)
+================================================================================
+
+# KONTEKST: Kim jestem i co robimy
+
+Pracujesz z użytkownikiem **milio** (komunikuje się po polsku). Budujemy
+**Amazon Merch by Amazon T-shirt Scraping Ecosystem** — system automatycznego
+wyszukiwania dochodowych nisz na koszulki na Amazon, z browser automation na
+Raspberry Pi, Prefect ETL workflows w Docker, i AI-powered analysis.
+
+Użytkownik jest twórcą platformy **automagik-genie** (framework agentowy).
+Odpowiadaj po polsku. Bądź konkretny, nie teoretyzuj — implementuj.
+
+---
+
+# KROK 1: PRZECZYTAJ TE PLIKI (W TEJ KOLEJNOŚCI)
+
+## 1.1 Dokumentacja sesji (NAJWAŻNIEJSZE — pełen kontekst)
+```
+H:\Docker-repo\Prefect-ai-stack\docs\session-summary-2026-02-12.txt
+```
+↑ 16 sekcji, 483 linii — kompletne podsumowanie: agenci, workflows, bugi,
+  monitoring Pi, VNC/xRDP, porównanie systemów, lekcje, następne kroki.
+
+## 1.2 Raport porównawczy System A vs B
+```
+H:\Docker-repo\Prefect-ai-stack\flows\tshirt_scraper\raport_porownawczy_v2.txt
+```
+
+## 1.3 Architektura System A (sub-agenci)
+```
+H:\Docker-repo\Prefect-ai-stack\flows\tshirt_scraper\system_a\ARCHITECTURE.md
+H:\Docker-repo\Prefect-ai-stack\flows\tshirt_scraper\system_a\README.md
+```
+
+## 1.4 System B README
+```
+H:\Docker-repo\Prefect-ai-stack\flows\tshirt_scraper\system_b\README.md
+```
+
+## 1.5 Docker Compose (cały stack)
+```
+H:\Docker-repo\Prefect-ai-stack\docker-compose.yml
+```
+
+## 1.6 Konfiguracja agentów Copilot (nasze custom agents)
+```
+H:\Github\orchestration\automagik-forge\.github\agents\prefect-ops.agent.md
+H:\Github\orchestration\automagik-forge\.github\agents\openclaw-ops.agent.md
+H:\Github\orchestration\automagik-forge\.github\agents\architect.agent.md
+H:\Github\orchestration\automagik-forge\.github\agents\forge-ops.agent.md
+```
+
+## 1.7 Git log (co zostało zrobione)
+```bash
+cd H:\Docker-repo\Prefect-ai-stack && git --no-pager log --oneline -20
+```
+
+---
+
+# KROK 2: MAPA REPOZYTORIÓW
+
+## Repozytorium 1: automagik-forge (CWD agenta Copilot)
+```
+H:\Github\orchestration\automagik-forge\
+├── .github\agents\          ← Definicje custom agentów Copilot
+│   ├── prefect-ops.agent.md ← Prefect ETL specialist (Polski)
+│   ├── openclaw-ops.agent.md← OpenClaw browser automation
+│   ├── architect.agent.md   ← Systems architect
+│   └── forge-ops.agent.md   ← Forge & Genie specialist
+├── AGENTS.md                ← Główny framework agentowy Genie
+├── .genie\                  ← Genie consciousness/spells/state
+└── .env                     ← Sekrety forge (nie dotykaj)
+```
+
+## Repozytorium 2: Prefect-ai-stack (Docker + Scraping)
+```
+H:\Docker-repo\Prefect-ai-stack\
+├── .env                         ← 🔑 WSZYSTKIE SEKRETY (patrz sekcja 4)
+├── docker-compose.yml           ← 8 serwisów Docker
+├── configs\
+│   ├── prometheus.yml           ← Prometheus config + Pi scrape job
+│   └── grafana\dashboards\
+│       ├── ai-stack-overview.json
+│       └── raspberry-pi.json    ← Dashboard monitoringu Pi
+├── pyinvoke-api\
+│   ├── invoke_api.py            ← Flask API (bridge Docker↔Pi)
+│   ├── Dockerfile
+│   └── requirements.txt
+├── flows\tshirt_scraper\
+│   ├── config.py                ← Shared config (DB URL, API URL)
+│   ├── db.py                    ← Shared DB utilities
+│   ├── models.py                ← SQLAlchemy models
+│   ├── models_marvin.py         ← Marvin AI Pydantic models
+│   ├── openclaw_client.py       ← OpenClaw HTTP client
+│   ├── schema.sql               ← DB schema definition
+│   ├── deploy.py                ← Prefect deployment script
+│   ├── flows\                   ← 7 Prefect flows (shared/legacy)
+│   │   ├── daily_scrape.py
+│   │   ├── filter_discovery_scraper.py
+│   │   ├── fresh_products_discovery.py
+│   │   ├── marvin_keyword_discovery.py
+│   │   ├── marvin_quality_gate.py
+│   │   ├── intelligent_orchestrator.py
+│   │   └── cf_scraping_workflow.py  ← ControlFlow multi-agent
+│   ├── system_a\                ← 🅰️ System A (async, sub-agenci)
+│   │   ├── scraper.py           ← ⭐ GŁÓWNY SCRAPER (naprawiony)
+│   │   ├── db.py                ← asyncpg database
+│   │   ├── config.py
+│   │   ├── models.py
+│   │   ├── trademark.py         ← 193-brand blacklist
+│   │   ├── trends.py            ← Google Trends via trendspyg
+│   │   ├── niche_scorer.py      ← Niche scoring algorithm
+│   │   ├── flows\master_orchestrator.py ← 7-phase orchestrator
+│   │   └── tasks\self_healing.py       ← Circuit breaker, locks
+│   ├── system_b\                ← 🅱️ System B (sync, Copilot)
+│   │   ├── scraper.py           ← Synchroniczny scraper
+│   │   ├── db.py                ← psycopg2 database
+│   │   ├── config.py
+│   │   ├── models.py
+│   │   ├── trademark.py
+│   │   ├── trends.py
+│   │   ├── niche_scorer.py
+│   │   ├── flows\master_orchestrator.py
+│   │   └── tasks\self_healing.py
+│   ├── system_a_100_products.csv
+│   ├── system_b_100_products.csv
+│   └── raport_porownawczy_v2.txt
+├── docs\
+│   └── session-summary-2026-02-12.txt  ← Pełna dokumentacja sesji
+└── worker\                      ← Prefect worker config
+```
+
+---
+
+# KROK 3: INFRASTRUKTURA — ADRESY, PORTY, POŁĄCZENIA
+
+## 3.1 Docker Services (localhost)
+```
+┌──────────────────┬──────────┬─────────────────────────────────────┐
+│ Serwis           │ Port     │ URL / Użycie                        │
+├──────────────────┼──────────┼─────────────────────────────────────┤
+│ Prefect Server   │ 4200     │ http://localhost:4200 (UI + API)    │
+│ PostgreSQL       │ 5432     │ localhost:5432/tshirt_db             │
+│ Hasura GraphQL   │ 8080     │ http://localhost:8080/console       │
+│ PyInvoke API     │ 8081     │ http://localhost:8081 (external)    │
+│ PyInvoke (int.)  │ 5000     │ http://pyinvoke-api:5000 (Docker)  │
+│ Prometheus       │ 9090     │ http://localhost:9090               │
+│ Grafana          │ 3000     │ http://localhost:3000 (admin/pass)  │
+│ Blackbox Export. │ 9115     │ http://localhost:9115               │
+└──────────────────┴──────────┴─────────────────────────────────────┘
+```
+
+## 3.2 Raspberry Pi ("clawd")
+```
+IP:        192.168.1.45
+User:      pi
+SSH Key:   Wewnątrz Docker volume "pyinvoke-ssh" (/home/apiuser/.ssh)
+           Klucz: id_ed25519 (w Docker), host key w known_hosts
+OS:        Raspberry Pi OS (Debian 13 Trixie, arm64)
+Desktop:   labwc (Wayland) — graphical.target
+OpenClaw:  Port 18800 (headless Chromium 144)
+VNC:       Port 5900 (wayvnc — ta sama sesja co HDMI)
+xRDP:      Port 3389 (Remote Desktop — nowa sesja)
+```
+
+## 3.3 Jak połączyć się z Pi
+
+### Z Docker (przez PyInvoke API):
+```bash
+# Browser automation — navigate
+docker compose exec prefect-worker python -c "
+import requests
+r = requests.post('http://pyinvoke-api:5000/openclaw/navigate',
+    json={'url': 'https://amazon.com', 'profile': 'openclaw'},
+    headers={'Authorization': 'Bearer TOKEN_Z_ENV'})
+print(r.json())
+"
+
+# Evaluate JavaScript na stronie
+docker compose exec prefect-worker python -c "
+import requests
+r = requests.post('http://pyinvoke-api:5000/openclaw/evaluate',
+    json={'js': 'document.title', 'profile': 'openclaw'},
+    headers={'Authorization': 'Bearer TOKEN_Z_ENV'})
+print(r.json())
+"
+
+# Pi health check
+curl http://localhost:8081/pi/status -H "Authorization: Bearer TOKEN"
+```
+
+### Z Windows (SSH bezpośrednio):
+```powershell
+ssh pi@192.168.1.45
+# Remote Desktop:
+mstsc /v:192.168.1.45
+```
+
+### Z Docker do Pi (SSH przez Paramiko w invoke_api.py):
+```
+Automatyczne — PyInvoke API łączy się przez SSH z kluczem ed25519
+Env vars w docker-compose.yml:
+  OPENCLAW_HOST: ${OPENCLAW_HOST:-192.168.1.45}
+  OPENCLAW_USER: ${OPENCLAW_USER:-pi}
+```
+
+## 3.4 Jak uruchomić workflow w Prefect
+
+### Przez Docker (prefect-worker):
+```bash
+# Uruchom System A (24/7 mode):
+docker compose exec prefect-worker python -c "
+import sys; sys.path.insert(0, '/opt/prefect/flows')
+from tshirt_scraper.system_a.flows.master_orchestrator import master_orchestrator_flow
+master_orchestrator_flow(cycles=0)  # 0 = infinite
+"
+
+# Uruchom System B:
+docker compose exec prefect-worker python -c "
+import sys; sys.path.insert(0, '/opt/prefect/flows')
+from tshirt_scraper.system_b.flows.master_orchestrator import master_orchestrator_flow
+master_orchestrator_flow(cycles=0)
+"
+```
+
+### Przez Prefect UI:
+```
+http://localhost:4200 → Deployments → Run
+```
+
+---
+
+# KROK 4: SEKRETY I ZMIENNE ŚRODOWISKOWE
+
+## Lokalizacja: H:\Docker-repo\Prefect-ai-stack\.env
+
+Zmienne (NAZWY, nie wartości — wartości w pliku .env):
+```
+# Database
+POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+
+# Prefect
+PREFECT_VERSION, PREFECT_PORT, PREFECT_API_URL
+PREFECT_SERVER_API_HOST, PREFECT_LOGGING_LEVEL
+
+# Hasura
+HASURA_VERSION, HASURA_PORT, HASURA_ADMIN_SECRET
+HASURA_GRAPHQL_ENABLE_CONSOLE, HASURA_GRAPHQL_DEV_MODE
+
+# Monitoring
+PROMETHEUS_VERSION, PROMETHEUS_PORT
+GRAFANA_VERSION, GRAFANA_PORT, GRAFANA_PASSWORD
+
+# AI Keys
+OPENAI_API_KEY          ← używany przez Marvin AI
+ANTHROPIC_API_KEY       ← opcjonalny
+OPENROUTER_API_KEY      ← opcjonalny (alternatywny LLM provider)
+OPENROUTER_MODEL
+OPENAI_BASE_URL         ← domyślnie http://host.docker.internal:8317/v1
+
+# API Security
+INVOKE_API_TOKEN        ← Bearer token dla PyInvoke API
+
+# Pi Connection (domyślne w docker-compose, nadpisywane przez .env)
+OPENCLAW_HOST           ← domyślnie 192.168.1.45
+OPENCLAW_USER           ← domyślnie pi
+
+# Supabase (opcjonalny)
+SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+
+# Docker
+COMPOSE_PROJECT_NAME
+```
+
+## WAŻNE: Nigdy nie commituj .env! Jest w .gitignore.
+
+---
+
+# KROK 5: BAZA DANYCH — SCHEMAT I ZAPYTANIA
+
+## Połączenie z poziomu Docker:
+```bash
+docker compose exec postgres psql -U postgres -d tshirt_db
+```
+
+## Tabele System A (bez prefiksu):
+```sql
+-- Produkty (619 rekordów na 2026-02-12)
+SELECT count(*) FROM products;
+SELECT * FROM products ORDER BY created_at DESC LIMIT 10;
+
+-- Keywords (41)
+SELECT * FROM keywords;
+
+-- Filtry Amazon (202)
+SELECT * FROM filters;
+
+-- Nisze (13)
+SELECT * FROM niches ORDER BY score DESC;
+```
+
+## Tabele System B (prefiks sb_):
+```sql
+-- Produkty (1772 rekordów na 2026-02-12)
+SELECT count(*) FROM sb_products;
+SELECT * FROM sb_products WHERE is_merch = true ORDER BY created_at DESC LIMIT 10;
+
+-- Nisze
+SELECT * FROM sb_niches;
+```
+
+## Overlap między systemami:
+```sql
+SELECT count(*) FROM products p
+JOIN sb_products sb ON p.asin = sb.asin;
+-- Wynik: 209 wspólnych ASINów
+```
+
+---
+
+# KROK 6: METODOLOGIA PRACY
+
+## 6.1 Deleguj do sub-agentów (ZAWSZE gdy to możliwe)
+```
+prefect-ops  → Wszystko związane z Prefect: flows, deployments, worker, DB
+openclaw-ops → Browser automation na Pi: scraping, evaluate, navigate
+architect    → Decyzje architektoniczne, design review, scale thinking
+forge-ops    → Forge tasks, Genie orchestration, PM2, deploy
+```
+
+## 6.2 Docker workflow (KRYTYCZNE)
+```
+1. Edytuj pliki w H:\Docker-repo\Prefect-ai-stack\
+2. Jeśli zmieniasz pyinvoke-api → docker compose restart pyinvoke-api
+3. Jeśli zmieniasz flows → NIE TRZEBA restart (volume mount)
+4. Testuj przez: docker compose exec prefect-worker python -c "..."
+5. UWAGA: python -c z cudzysłowami na Windows = PROBLEMY
+   → Używaj heredoc: docker compose exec -i prefect-worker python << 'EOF'
+   → Lub temp pliki: zapisz .py, docker compose exec python /path/to/file.py
+```
+
+## 6.3 OpenClaw API pattern (sprawdzony, działa):
+```python
+import requests, json
+
+API = "http://pyinvoke-api:5000"
+HEADERS = {"Authorization": "Bearer TOKEN"}
+
+# Navigate
+r = requests.post(f"{API}/openclaw/navigate",
+    json={"url": url, "profile": "openclaw"}, headers=HEADERS, timeout=60)
+
+# Evaluate JS (UWAGA na double-serialization!)
+r = requests.post(f"{API}/openclaw/evaluate",
+    json={"js": "JSON.stringify(document.title)", "profile": "openclaw"},
+    headers=HEADERS, timeout=120)
+result = r.json()
+stdout = result.get("stdout", "")  # ← STDOUT nie "result"!
+data = json.loads(stdout)           # ← Pierwszy parse (API wrapper)
+# Jeśli data to string → data = json.loads(data)  # Drugi parse
+```
+
+## 6.4 Znane pułapki (ZAPAMIĘTAJ):
+```
+❌ evaluate() zwraca stdout, NIE result
+❌ JS bez JSON.stringify() → "[object Object]"
+❌ Amazon h2 a selektor → null na niektórych layoutach → ZAWSZE fallback /dp/{asin}
+❌ python -c z cudzysłowami na Windows → użyj temp plików lub heredoc
+❌ SQLAlchemy gkpj error w Prefect → kosmetyczny, ignoruj
+❌ Profil "openclaw-a" NIE istnieje na Pi → używaj "openclaw" lub "chrome"
+```
+
+## 6.5 Testowanie zmian:
+```bash
+# Quick DB check:
+docker compose exec postgres psql -U postgres -d tshirt_db -c "SELECT count(*) FROM products"
+
+# Quick scraper test:
+docker compose exec prefect-worker python -c "
+import sys; sys.path.insert(0, '/opt/prefect/flows')
+from tshirt_scraper.system_a.scraper import OpenClawScraper
+s = OpenClawScraper()
+products = s.scrape_search_results('funny cat shirt', max_pages=1)
+print(f'Got {len(products)} products')
+"
+
+# Pi health:
+curl http://localhost:8081/pi/status -H "Authorization: Bearer TOKEN"
+
+# Docker logs:
+docker compose logs --tail=50 prefect-worker
+docker compose logs --tail=50 pyinvoke-api
+```
+
+---
+
+# KROK 7: AKTUALNY STAN SYSTEMU (2026-02-12)
+
+## Co działa ✅:
+- System A: 619 produktów, 7-fazowy orchestrator, naprawiony scraper
+- System B: 1772 produktów, 938 merch detected, 16 źródeł
+- PostgreSQL: tshirt_db z oboma systemami (izolowane tabele)
+- PyInvoke API: bridge do Pi, /pi/status, /pi/metrics
+- Monitoring Pi: Prometheus scraping co 30s, Grafana dashboard
+- VNC: wayvnc port 5900 (ta sama sesja co HDMI)
+- xRDP: port 3389 (Remote Desktop z Windows)
+- Docker stack: 8 serwisów healthy
+
+## Co wymaga pracy ⬜:
+- Uruchomienie obu systemów w trybie 24/7
+- Merge najlepszych elementów A+B w jeden system
+- Grafana alerty (email/webhook przy temp >70°C)
+- Rozważenie wyłączenia GUI na Pi (oszczędność ~200MB RAM)
+- Dashboard Grafana dla scrapingu (produkty/h, errors/h)
+- Optymalizacja: enrichment batch, parallel scraping
+
+---
+
+# KROK 8: DOŚWIADCZENIA I STRATEGIE Z POPRZEDNIEJ SESJI
+
+## 8.1 Co zadziałało świetnie:
+- Równoległa praca sub-agentów (architect + prefect-ops + openclaw-ops)
+- Porównanie dwóch systemów ujawniło mocne/słabe strony obu
+- Monitoring Pi przez SSH bridge (zero instalacji na Pi)
+- Fallback URL pattern (h2 a → a.s-no-outline → a[href*=/dp/] → /dp/{asin})
+
+## 8.2 Co NIE zadziałało:
+- Sub-agenci stworzyli piękną architekturę ale z 3 krytycznymi bugami
+- Próba profile isolation ("openclaw-a") — profil nie istniał na Pi
+- python -c z JSON w cudzysłowach na Windows → parse errors
+- Docker exec + Python multiline strings → quoting hell
+
+## 8.3 Strategia dla następnej sesji:
+1. ZAWSZE testuj po każdej zmianie (nawet małej)
+2. Używaj sub-agentów do planowania, ale WERYFIKUJ ich kod
+3. Dla Docker Python: temp pliki > inline python -c
+4. Pi ma ograniczone zasoby (4GB RAM, ~52°C) — nie obciążaj
+5. Jeden profil OpenClaw "openclaw" wystarczy dla obu systemów
+6. Distributed lock (pg_try_advisory_lock) zapobiega podwójnym instancjom
+
+## 8.4 Architektura która wygrała:
+```
+System A architektura + System B kod = idealny system
+- Z A: circuit breaker, distributed lock, health monitoring, 7-phase orchestrator
+- Z B: synchroniczny prosty kod, merch detection, 16 źródeł, stabilność
+```
+
+---
+
+# KROK 9: KOMENDY SZYBKIEGO STARTU
+
+```bash
+# Status Docker stack:
+cd H:\Docker-repo\Prefect-ai-stack && docker compose ps
+
+# Git status:
+cd H:\Docker-repo\Prefect-ai-stack && git --no-pager log --oneline -10
+
+# DB stats:
+docker compose exec postgres psql -U postgres -d tshirt_db -c "
+SELECT 'System A' as sys, count(*) FROM products
+UNION ALL SELECT 'System B', count(*) FROM sb_products;"
+
+# Pi status:
+curl -s http://localhost:8081/pi/status -H "Authorization: Bearer $(grep INVOKE_API_TOKEN H:\Docker-repo\Prefect-ai-stack\.env | cut -d= -f2)" | python -m json.tool
+
+# Prefect UI:
+start http://localhost:4200
+
+# Grafana:
+start http://localhost:3000
+
+# Remote Desktop do Pi:
+mstsc /v:192.168.1.45
+```
+
+---
+
+# KROK 10: SESJA COPILOT — CHECKPOINTY
+
+Poprzednia sesja Copilot (ID: ef8014d7-5911-4467-856f-ad4a1e9a6d90)
+miała 12 checkpointów — pełna historia decyzji i zmian.
+
+Kluczowe checkpointy:
+- 001: Stworzenie ekosystemu agentów (prefect-ops, openclaw-ops)
+- 003: CapSolver + Amazon scraping test
+- 005: Amazon T-shirt scraper pipeline
+- 007: ControlFlow multi-agent 24/7 workflows
+- 009: Budowa dual system competition (A vs B)
+- 010: Dual system testing + profile isolation
+- 011: Fixing System A scraper bugs (ROOT CAUSE: product_url null)
+- 012: Pi monitoring, comparison report, remote desktop (VNC + xRDP)
+
+================================================================================
+ KONIEC PROMPTU WDROŻENIOWEGO
+ Rozpocznij od: przeczytaj session-summary-2026-02-12.txt, potem zapytaj
+ użytkownika co chce robić dalej.
+================================================================================
