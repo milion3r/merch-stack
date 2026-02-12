@@ -1,0 +1,156 @@
+================================================================================
+    RAPORT PORÓWNAWCZY: System A vs System B — Amazon T-Shirt Scraper
+    Data: 2026-02-12 | Prefect + OpenClaw Stack
+================================================================================
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                        PODSUMOWANIE WYKONAWCZE                             ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+System A (Sub-agenci: Architekt + Prefect-Ops + OpenClaw-Ops)
+  → Async (aiohttp/asyncpg), 7-fazowy orkiestrator, circuit breaker, self-healing
+  → Wymagał KRYTYCZNYCH napraw po dostarczeniu — 3 główne bugi
+
+System B (Copilot bezpośrednio)
+  → Synchroniczny (requests/psycopg2), prostszy, battle-tested od początku
+  → Działał poprawnie od pierwszego uruchomienia
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                          METRYKI ILOŚCIOWE                                  ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+Kategoria                     System A        System B        Zwycięzca
+─────────────────────────────────────────────────────────────────────────
+Produkty (total)              619             1,772           System B ★
+Unikalne ASINy                619             1,772           System B ★
+Wspólne ASINy (overlap)       209 (33.8%)     209 (11.8%)     —
+Z ceną                        522 (84.3%)     1,380 (77.9%)   System A ★
+Z obrazkiem                   619 (100%)      1,769 (99.8%)   Remis
+Enriched (BSR)                10              13              Remis
+TM sprawdzone                 50              100             System B ★
+Merch wykryte                 N/A (brak)      938 (53%)       System B ★★
+Średnia cena                  $34.78          $30.96          Remis
+Źródła odkrywania             2               16              System B ★★
+Filtry w DB                   202             —               System A ★
+Keywords w DB                 41              —               System A ★
+Nisze ocenione                13              1               System A ★
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                        ROZKŁAD CEN                                          ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+Przedział             System A        System B
+───────────────────────────────────────────────
+< $15                 117 (22.4%)     270 (19.6%)
+$15–$25               170 (32.6%)     675 (48.9%)
+$25–$40               85 (16.3%)      264 (19.1%)
+> $40                 150 (28.7%)     171 (12.4%)
+
+→ System A: szerszy rozkład cen (więcej premium $40+)
+→ System B: skoncentrowany na merch sweet spot ($15-$25)
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                        ARCHITEKTURA & JAKOŚĆ KODU                           ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+Aspekt                        System A (Agenci)      System B (Copilot)
+──────────────────────────────────────────────────────────────────────────
+Typ I/O                       Async (aiohttp)        Sync (requests)
+Baza danych                   asyncpg (pool)         psycopg2
+Self-healing                  ✅ Circuit breaker      ❌ Brak
+Distributed lock              ✅ PostgreSQL advisory  ❌ Brak
+Health monitoring             ✅ Tak                  ❌ Brak
+Interruptible sleep           ✅ Tak                  ❌ Brak
+Retry z backoff               ✅ Tak                  ✅ Prosty retry
+Trademark checker             ✅ 193-brand blacklist  ✅ 193-brand blacklist
+Merch detection               ❌ Tylko enrichment     ✅ Wbudowane
+Filter-based discovery        ✅ Systematyczne        ✅ Systematyczne
+Niche scoring                 ✅ Zaawansowany         ✅ Podstawowy
+24/7 cykl                     ✅ cycles=0             ✅ while True
+Stabilność po dostarczeniu    ❌ 3 krytyczne bugi     ✅ Działał od razu
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                     BUGI ZNALEZIONE W SYSTEM A                              ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+1. [KRYTYCZNY] evaluate() → result.get("result") zamiast result.get("stdout")
+   → ŻADNE dane nie były pobierane z przeglądarki
+   
+2. [KRYTYCZNY] JS extractors bez JSON.stringify()
+   → stdout = [object Object] zamiast JSON
+   
+3. [KRYTYCZNY] product_url = null (selektor h2 a zwracał null)
+   → Wszystkie produkty pomijane (continue na len < 10)
+   
+4. [ŚREDNI] Format string: {top.avg_bsr:.0f if ...} — niepoprawna składnia
+   → Crash przy generowaniu raportu
+
+5. [NISKI] Profil OpenClaw "openclaw-a" nie istnieje
+   → Zmieniony na "openclaw"
+
+Wniosek: System A dostarczony przez agentów wymagał NEAR-COMPLETE REWRITE
+scraper.py aby w ogóle działać.
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                         OCENA PUNKTOWA                                      ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+Kryterium (0-10)              System A        System B
+──────────────────────────────────────────────────────────────────
+Ilość produktów               6               9
+Jakość danych (kompletność)   7               8
+Stabilność (działa od razu)   2               9
+Architektura kodu             9               6
+Self-healing / resilience     9               3
+Merch detection               3               8
+Niche analysis                7               5
+Skalowalność 24/7             8               6
+Trademark checking            7               7
+Łatwość debugowania           4               8
+──────────────────────────────────────────────────────────────────
+SUMA                          62/100          69/100
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                         WERDYKT                                             ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+🏆 ZWYCIĘZCA: System B (Copilot) — 69/100 vs 62/100
+
+DLACZEGO System B wygrywa:
+• Działał poprawnie od pierwszego uruchomienia — ZERO krytycznych bugów
+• 1,772 produktów vs 619 (2.86x więcej)  
+• Merch detection wbudowane (938 produktów = 53% merch)
+• 16 różnych źródeł odkrywania vs 2
+
+DLACZEGO System A ma potencjał (po naprawach):
+• Zaawansowana architektura: circuit breaker, distributed lock, health monitoring
+• Lepsze fundamenty do 24/7: interruptible sleep, self-healing, retry z backoff
+• 619 produktów w JEDNYM cyklu po naprawach (scalable)
+• Systematyczne zarządzanie filtrami i keywords w DB
+
+REKOMENDACJA:
+→ Użyj architektury System A (self-healing, circuit breaker) z kodem System B
+→ System A po naprawach jest gotowy do 24/7 — potrzebuje więcej cykli
+→ System B potrzebuje dodania: circuit breaker, health monitoring, distributed lock
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                         PLIKI Z DANYMI                                      ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+System A (100 produktów):
+  → H:\Docker-repo\Prefect-ai-stack\flows\tshirt_scraper\system_a_100_products.csv
+
+System B (100 produktów):
+  → H:\Docker-repo\Prefect-ai-stack\flows\tshirt_scraper\system_b_100_products.csv
+
+Kolumny System A: asin, title, brand, price, bsr, image_url, product_url,
+                   discovery_source, trademark_status, rating, review_count,
+                   is_merch_by_amazon, date_first_available, keywords
+
+Kolumny System B: asin, title, brand, price, bsr, image_url, product_url,
+                   discovery_source, trademark_status, rating, review_count,
+                   is_merch, seller, date_first_available, keywords, niche_score
+
+================================================================================
+  Wygenerowano: 2026-02-12T13:01 UTC | Copilot CLI
+================================================================================
