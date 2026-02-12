@@ -1,0 +1,18 @@
+# Parser Service Requirements
+
+# HTML Processing
+beautifulsoup4==4.12.3
+lxml==5.1.0
+
+# Supabase
+supabase==2.10.0
+
+# OpenAI/OpenRouter
+openai==1.58.1
+
+# Async
+asyncio==3.4.3
+aiohttp==3.11.11
+
+# Utilities
+python-dotenv==1.0.1

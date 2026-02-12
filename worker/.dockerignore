@@ -1,0 +1,12 @@
+# Ignore Python cache and virtual environments
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv
+venv
+
+# Ignore local development files
+.idea/
+.vscode/
+*.swp

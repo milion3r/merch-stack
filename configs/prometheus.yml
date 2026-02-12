@@ -1,0 +1,38 @@
+# Prometheus Configuration for AI Stack
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Self-scrape Prometheus
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # Blackbox HTTP probing for key AI Stack services (health endpoints)
+  - job_name: 'blackbox-http'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+        - http://prefect:4200/api/health
+        - http://hasura:8080/healthz
+        - http://pyinvoke-api:5000/health
+    relabel_configs:
+      # The __address__ from static_configs becomes the "target" URL parameter for the blackbox exporter
+      - source_labels: [__address__]
+        target_label: __param_target
+      # Use the original target URL as 'instance' label in Prometheus
+      - source_labels: [__param_target]
+        target_label: instance
+      # Tell Prometheus to scrape the blackbox exporter itself
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Optional native metrics jobs if services expose /metrics directly:
+  # - job_name: 'hasura'
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ['hasura:8080']

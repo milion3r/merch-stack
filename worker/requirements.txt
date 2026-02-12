@@ -1,0 +1,10 @@
+httpx>=0.25,<1
+psycopg2-binary>=2.9,<3
+sqlalchemy>=2.0,<3
+invoke>=2.2,<3
+flask>=3.0,<4
+requests>=2.31,<3
+pyyaml>=6.0,<7
+python-dotenv>=1.0,<2
+marvin==2.3.1
+controlflow==0.9.0

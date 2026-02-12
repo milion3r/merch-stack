@@ -1,0 +1,179 @@
+{
+  "dashboard": {
+    "title": "LangGraph Pipeline - Performance",
+    "tags": ["langgraph", "pipeline", "ai"],
+    "timezone": "browser",
+    "schemaVersion": 16,
+    "version": 1,
+    "refresh": "30s",
+    "panels": [
+      {
+        "id": 1,
+        "title": "Pipeline Success Rate",
+        "type": "stat",
+        "gridPos": {"x": 0, "y": 0, "w": 8, "h": 4},
+        "targets": [
+          {
+            "expr": "sum(langgraph_pipeline_success_total) / (sum(langgraph_pipeline_success_total) + sum(langgraph_pipeline_failure_total)) * 100",
+            "legendFormat": "Success Rate"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"value": 0, "color": "red"},
+                {"value": 90, "color": "yellow"},
+                {"value": 95, "color": "green"}
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 2,
+        "title": "Average Pipeline Duration",
+        "type": "stat",
+        "gridPos": {"x": 8, "y": 0, "w": 8, "h": 4},
+        "targets": [
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds)",
+            "legendFormat": "Avg Duration"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "s",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"value": 0, "color": "green"},
+                {"value": 45, "color": "yellow"},
+                {"value": 60, "color": "red"}
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "title": "Queue Depth",
+        "type": "stat",
+        "gridPos": {"x": 16, "y": 0, "w": 8, "h": 4},
+        "targets": [
+          {
+            "expr": "langgraph_pipeline_queue_depth",
+            "legendFormat": "Pending Workflows"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "Pipeline Step Duration (avg)",
+        "type": "bargauge",
+        "gridPos": {"x": 0, "y": 4, "w": 12, "h": 12},
+        "targets": [
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds{step=\"parse_prompt\"})",
+            "legendFormat": "1. Parse Prompt"
+          },
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds{step=\"validate_plan\"})",
+            "legendFormat": "2. Validate Plan"
+          },
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds{step=\"generate_templates\"})",
+            "legendFormat": "3. Generate Templates"
+          },
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds{step=\"validate_templates\"})",
+            "legendFormat": "4. Validate Templates"
+          },
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds{step=\"assemble_workflow\"})",
+            "legendFormat": "5. Assemble Workflow"
+          },
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds{step=\"validate_workflow\"})",
+            "legendFormat": "6. Validate Workflow"
+          },
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds{step=\"dry_run\"})",
+            "legendFormat": "7. Dry Run"
+          },
+          {
+            "expr": "avg(langgraph_pipeline_duration_seconds{step=\"deploy\"})",
+            "legendFormat": "8. Deploy"
+          }
+        ],
+        "options": {
+          "orientation": "horizontal",
+          "displayMode": "gradient"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "s"
+          }
+        }
+      },
+      {
+        "id": 5,
+        "title": "Aider Generation Metrics",
+        "type": "timeseries",
+        "gridPos": {"x": 12, "y": 4, "w": 12, "h": 6},
+        "targets": [
+          {
+            "expr": "rate(aider_templates_generated_total[5m])",
+            "legendFormat": "Templates/min"
+          },
+          {
+            "expr": "avg(aider_generation_duration_seconds)",
+            "legendFormat": "Avg Duration (s)"
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "title": "Continue Assembly Metrics",
+        "type": "timeseries",
+        "gridPos": {"x": 12, "y": 10, "w": 12, "h": 6},
+        "targets": [
+          {
+            "expr": "rate(continue_workflows_assembled_total[5m])",
+            "legendFormat": "Workflows/min"
+          },
+          {
+            "expr": "avg(continue_assembly_duration_seconds)",
+            "legendFormat": "Avg Duration (s)"
+          }
+        ]
+      },
+      {
+        "id": 7,
+        "title": "Error Distribution by Step",
+        "type": "piechart",
+        "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "sum by (step) (langgraph_pipeline_failure_total)",
+            "legendFormat": "{{step}}"
+          }
+        ]
+      },
+      {
+        "id": 8,
+        "title": "Workflow Generation Rate",
+        "type": "timeseries",
+        "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "rate(langgraph_pipeline_success_total[1h])",
+            "legendFormat": "Successful Workflows/hour"
+          }
+        ]
+      }
+    ]
+  }
+}

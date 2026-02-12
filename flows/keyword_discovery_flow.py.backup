@@ -1,0 +1,250 @@
+import os
+import sys
+import time
+import requests
+from datetime import timedelta
+from dotenv import load_dotenv
+
+# Add parent directory to path for scraper imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Load environment variables from .env file BEFORE importing marvin
+load_dotenv()
+
+# Force OpenAI settings if key is present
+if os.getenv("OPENAI_API_KEY"):
+    if "OPENAI_BASE_URL" in os.environ:
+        del os.environ["OPENAI_BASE_URL"]
+    os.environ["MARVIN_OPENAI_MODEL_NAME"] = "gpt-4o"
+
+from prefect import flow, task, get_run_logger
+import marvin
+from marvin import fn
+from supabase import create_client, Client
+
+# --- Configuration ---
+SUPABASE_URL = os.getenv("SUPABASE_URL", "https://mlqltnfqzjovjwpvjpbi.supabase.co")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1scWx0bmZxempvdmp3cHZqcGJpIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc1NTMwOTc2MCwiZXhwIjoyMDcwODg1NzYwfQ.GXQSGsMQOGkyQGaRKri7iDBFvlr7VHu0NURftITIzY8"
+RAPIDAPI_KEY = "a89eeaf0camshf2dbbb9d7b18967p10f31bjsne60ec849aa6c"
+
+# API Keys
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
+SCRAPE_DO_TOKEN = os.getenv("SCRAPE_DO_TOKEN")
+
+# Configure Marvin / OpenAI (Runtime check)
+if OPENAI_API_KEY:
+    print("✅ Using direct OpenAI API Key for Marvin")
+    os.environ["OPENAI_API_KEY"] = OPENAI_API_KEY
+elif OPENROUTER_API_KEY:
+    print("⚠️ Using OpenRouter API Key for Marvin")
+    os.environ["OPENAI_API_KEY"] = OPENROUTER_API_KEY
+    os.environ["OPENAI_BASE_URL"] = "https://openrouter.ai/api/v1"
+    os.environ["MARVIN_OPENAI_MODEL_NAME"] = "openai/gpt-4o-mini"
+else:
+    print("❌ Warning: No AI API Key found - add OPENAI_API_KEY to .env")
+
+# --- Helper Functions ---
+
+def sanitize_search_term(term: str) -> str:
+    """Sanitize search term for API calls."""
+    if not term: return ""
+    import re
+    clean = re.sub(r'[/:\&\|\+\(\)]', ' ', term)
+    generics = ['t-shirt', 'tshirt', 'shirt', 'tee', 'apparel', 'clothing', 'gift']
+    words = clean.split()
+    filtered_words = [w for w in words if w.lower() not in generics]
+    if not filtered_words: return clean.strip()
+    return " ".join(filtered_words).strip()
+
+# --- Tasks ---
+
+@task
+def fetch_amazon_autocomplete(seed_keyword: str, limit: int = 20):
+    """Fetch autocomplete suggestions from Amazon using FREE custom scraper."""
+    logger = get_run_logger()
+    
+    from scrapers.amazon_autocomplete_scraper import search_amazon_autocomplete
+    
+    logger.info(f"🛒 Fetching Amazon suggestions for: {seed_keyword}")
+    try:
+        suggestions = search_amazon_autocomplete(seed_keyword, limit=limit)
+        logger.info(f"✅ Found {len(suggestions)} Amazon suggestions.")
+        return suggestions
+    except Exception as e:
+        logger.error(f"Amazon scraper failed: {e}")
+        return []
+
+@task
+def fetch_google_trends(seed_keyword: str, limit: int = 20):
+    """Fetch related queries from Google Trends using FREE custom scraper."""
+    logger = get_run_logger()
+    
+    from scrapers.google_trends_scraper import search_keyword_suggestions
+    
+    logger.info(f"🔍 Fetching Google Trends for: {seed_keyword}")
+    try:
+        suggestions = search_keyword_suggestions(seed_keyword, limit=limit, geo='US')
+        logger.info(f"✅ Found {len(suggestions)} Google Trends suggestions.")
+        return suggestions
+    except Exception as e:
+        logger.error(f"Google Trends scraper failed: {e}")
+        return []
+
+@task
+def analyze_niche_potential(keyword: str) -> dict:
+    """Use Marvin AI to analyze if this is a good T-shirt niche."""
+    logger = get_run_logger()
+    
+    if not os.environ.get("OPENAI_API_KEY"):
+        logger.warning("OPENAI_API_KEY not set. Returning dummy analysis.")
+        return {"score": 50, "category": "Unknown", "ideas": []}
+
+    @fn
+    def analyze_keyword(kw: str) -> dict:
+        """
+        Analyze the keyword for T-shirt design potential.
+        Return a JSON with:
+        - score: int (0-100, likelihood of selling)
+        - category: str (e.g. 'Funny', 'Hobbies', 'Occupations')
+        - design_ideas: list[str] (3 short design prompts)
+        """
+        
+    try:
+        result = analyze_keyword(keyword)
+        return result
+    except Exception as e:
+        logger.error(f"Marvin analysis failed: {e}")
+        return {"score": 0, "category": "Error", "ideas": []}
+
+@task(retries=2, retry_delay_seconds=2)
+def check_trademark_safety(keyword: str) -> dict:
+    """Check trademark safety using RapidAPI (Trademark Lookup & USPTO)."""
+    logger = get_run_logger()
+    
+    search_term = sanitize_search_term(keyword)
+    if not search_term or len(search_term) < 3:
+        return {'status': 'Safe', 'details': 'Generic/Short'}
+
+    # 1. Trademark Lookup API
+    url_lookup = f"https://trademark-lookup-api.p.rapidapi.com/{requests.utils.quote(search_term)}/namesearch/1/10"
+    headers = {
+        "X-RapidAPI-Key": RAPIDAPI_KEY,
+        "X-RapidAPI-Host": "trademark-lookup-api.p.rapidapi.com"
+    }
+    
+    try:
+        response = requests.get(url_lookup, headers=headers, timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            if data.get('totalResults', 0) > 0:
+                for r in data.get('list', []):
+                    if 'live' in r.get('liveOrDeadStatus', '').lower():
+                         return {'status': 'Manual Review', 'details': 'Potential Match found'}
+    except Exception as e:
+        logger.error(f"Lookup API error: {e}")
+
+    # 2. USPTO Search API (Fallback)
+    url_uspto = f"https://uspto-trademark-search-api.p.rapidapi.com/{requests.utils.quote(search_term)}/registrationsearch/1/10"
+    headers['X-RapidAPI-Host'] = "uspto-trademark-search-api.p.rapidapi.com"
+    
+    try:
+        response = requests.get(url_uspto, headers=headers, timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            if isinstance(data, list) and len(data) > 0:
+                 return {'status': 'Manual Review', 'details': 'USPTO Match found'}
+    except Exception as e:
+        logger.error(f"USPTO API error: {e}")
+        
+    return {'status': 'Safe', 'details': 'No matches found'}
+
+@task
+def scrape_competition_data(keyword: str) -> dict:
+    """Scrape Amazon search results count using Scrape.do."""
+    logger = get_run_logger()
+    
+    if not SCRAPE_DO_TOKEN:
+        return {"competition_count": -1, "top_titles": []}
+        
+    target_url = f"https://www.amazon.com/s?k={requests.utils.quote(keyword)}&i=fashion-novelty"
+    scrape_url = f"http://api.scrape.do?token={SCRAPE_DO_TOKEN}&url={requests.utils.quote(target_url)}"
+    
+    try:
+        response = requests.get(scrape_url, timeout=30)
+        if "No results for" in response.text:
+            return {"competition_count": 0, "top_titles": []}
+            
+        return {"competition_count": 1000, "top_titles": ["Placeholder Title"]}
+    except Exception as e:
+        logger.error(f"Scraping failed: {e}")
+        return {"competition_count": -1, "top_titles": []}
+
+@task
+def save_keyword_to_db(data: dict):
+    """Save analyzed keyword to Supabase."""
+    supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+    
+    existing = supabase.table("niche_keywords").select("id").eq("keyword", data['keyword']).execute()
+    if existing.data:
+        return
+        
+    supabase.table("niche_keywords").insert(data).execute()
+
+@flow(name="Keyword Discovery Pipeline - FREE")
+def keyword_discovery_flow(seed_keywords: list = ["funny dog mom", "sarcastic nurse"]):
+    logger = get_run_logger()
+    
+    logger.info("🚀 Starting FREE Keyword Discovery (No Apify costs!)")
+    
+    for seed in seed_keywords:
+        logger.info(f"📍 Processing seed: {seed}")
+        
+        # 1. Fetch Suggestions using FREE scrapers
+        trends_suggestions = fetch_google_trends(seed)
+        amazon_suggestions = fetch_amazon_autocomplete(seed)
+        
+        # 2. Combine and Filter for T-shirts ONLY
+        all_suggestions = trends_suggestions + amazon_suggestions
+        
+        from flows.tshirt_niche_filter import filter_keywords_for_tshirts
+        
+        # Filter out non-tshirt products and deduplicate base niches
+        tshirt_niches = filter_keywords_for_tshirts(all_suggestions, max_results=20)
+            
+            # 2. Trademark Check (USPTO API)
+            tm_status = check_trademark_safety(keyword)
+            if tm_status['status'] == 'Trademarked':
+                logger.info(f"🚫 Skipping {keyword} - Trademarked")
+                continue
+                
+            # 3. AI Analysis
+            ai_analysis = analyze_niche_potential(keyword)
+            if ai_analysis.get('score', 0) < 60:
+                logger.info(f"📉 Skipping {keyword} - Low AI Score")
+                continue
+                
+            # 4. Scrape Competition
+            comp_data = scrape_competition_data(keyword)
+            
+            # 5. Save
+            db_record = {
+                "keyword": keyword,
+                "source": "google_trends+amazon_autocomplete",
+                "trademark_status": tm_status['status'],
+                "trademark_details": tm_status['details'],
+                "ai_score": ai_analysis.get('score'),
+                "ai_niche_category": ai_analysis.get('category'),
+                "ai_design_ideas": ai_analysis.get('ideas'),
+                "competition_count": comp_data.get('competition_count'),
+                "top_competitor_titles": comp_data.get('top_titles')
+            }
+            
+            save_keyword_to_db(db_record)
+            logger.info(f"✅ Saved niche: {keyword} (Score: {ai_analysis.get('score')})")
+            
+            # Rate limiting
+            time.sleep(1)
+
+if __name__ == "__main__":
+    keyword_discovery_flow()

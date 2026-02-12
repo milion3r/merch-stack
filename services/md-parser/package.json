@@ -1,0 +1,36 @@
+{
+  "name": "scrapecraft-parser",
+  "version": "3.0.0",
+  "description": "HTML Parser Service for ScrapeCraft - extracts structured data from HTML",
+  "main": "dist/server.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "ts-node src/server.ts",
+    "test": "jest",
+    "clean": "rm -rf dist"
+  },
+  "author": "ScrapeCraft Team",
+  "license": "MIT",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.39.0",
+    "cheerio": "^1.0.0-rc.12",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.21",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "parser",
+    "html",
+    "scraping",
+    "scrapecraft",
+    "typescript"
+  ]
+}

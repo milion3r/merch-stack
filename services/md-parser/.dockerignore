@@ -1,0 +1,13 @@
+node_modules
+dist
+tests
+examples
+HTMLS
+backup
+docs
+parserdocs
+others
+scripts
+*.md
+.git
+.gitignore

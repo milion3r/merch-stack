@@ -1,0 +1,246 @@
+services:
+  postgres:
+    image: postgres:${POSTGRES_VERSION}
+    restart: unless-stopped
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./configs/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    networks:
+      - aistack-network
+
+  prefect:
+    image: prefecthq/prefect:${PREFECT_VERSION}
+    restart: unless-stopped
+    ports:
+      - "${PREFECT_PORT}:${PREFECT_PORT}"
+    environment:
+      PREFECT_API_URL: ${PREFECT_API_URL}
+      PREFECT_SERVER_API_HOST: ${PREFECT_SERVER_API_HOST}
+      PREFECT_UI_URL: http://localhost:${PREFECT_PORT}
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      PREFECT_LOGGING_LEVEL: ${PREFECT_LOGGING_LEVEL:-INFO}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: bash -c "pip install -q asyncpg && prefect server start --host 0.0.0.0 --port ${PREFECT_PORT}"
+    volumes:
+      - ./data/prefect:/root/.prefect
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; urllib.request.urlopen('http://localhost:${PREFECT_PORT}/api/health', timeout=3 ); sys.exit(0)\"" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - aistack-network
+      - prefect-ai-network
+      - prefect-scrapecraft-network
+
+  prefect-worker:
+    build:
+      context: ./worker
+      args:
+        PREFECT_VERSION: ${PREFECT_VERSION}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_EXTRA_INDEX_URL: ${PIP_EXTRA_INDEX_URL:-}
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    environment:
+      PREFECT_API_URL: http://prefect:${PREFECT_PORT}/api
+      HASURA_GRAPHQL_ENDPOINT: ${HASURA_GRAPHQL_ENDPOINT}
+      HASURA_ADMIN_SECRET: ${HASURA_ADMIN_SECRET}
+      PREFECT_LOGGING_LEVEL: ${PREFECT_LOGGING_LEVEL:-INFO}
+      # Native OpenAI key (optional)
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Marvin/OpenRouter configuration
+      MARVIN_OPENAI_API_BASE: https://openrouter.ai/api/v1
+      MARVIN_OPENAI_MODEL: ${OPENROUTER_MODEL:-x-ai/grok-4-fast:free}
+      MARVIN_OPENAI_API_KEY: ${OPENROUTER_API_KEY:-}
+      # Global OpenAI-compatible base for clients that read OPENAI_BASE_URL
+      OPENAI_BASE_URL: https://openrouter.ai/api/v1
+    depends_on:
+      prefect:
+        condition: service_healthy
+      hasura:
+        condition: service_healthy
+    command: >
+      bash -c "
+        prefect work-pool create --type process default-pool 2>/dev/null || true &&
+        prefect worker start --pool default-pool --type process
+      "
+    volumes:
+      - ./flows:/opt/prefect/flows
+      - ./data:/opt/prefect/data
+      - ./data/prefect:/root/.prefect
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "prefect worker start"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - aistack-network
+      - prefect-ai-network
+      - prefect-scrapecraft-network
+
+  hasura:
+    image: hasura/graphql-engine:${HASURA_VERSION}
+    restart: unless-stopped
+    ports:
+      - "${HASURA_PORT}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HASURA_GRAPHQL_DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      HASURA_GRAPHQL_ENABLE_CONSOLE: ${HASURA_GRAPHQL_ENABLE_CONSOLE}
+      HASURA_GRAPHQL_ADMIN_SECRET: ${HASURA_ADMIN_SECRET}
+      HASURA_GRAPHQL_DEV_MODE: ${HASURA_GRAPHQL_DEV_MODE}
+      HASURA_GRAPHQL_ENABLE_TELEMETRY: ${HASURA_GRAPHQL_ENABLE_TELEMETRY}
+      HASURA_GRAPHQL_UNAUTHORIZED_ROLE: ${HASURA_GRAPHQL_UNAUTHORIZED_ROLE}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - aistack-network
+
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_VERSION}
+    restart: unless-stopped
+    ports:
+      - "${PROMETHEUS_PORT}:9090"
+    volumes:
+      - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./data/prometheus:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - aistack-network
+      - prefect-ai-network
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_VERSION}
+    restart: unless-stopped
+    ports:
+      - "${GRAFANA_PORT}:3000"
+    volumes:
+      - ./data/grafana:/var/lib/grafana
+      - ./configs/grafana/provisioning:/etc/grafana/provisioning
+      - ./configs/grafana/dashboards:/etc/grafana/dashboards:ro
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    networks:
+      - aistack-network
+
+
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:latest
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    volumes:
+      - ./configs/blackbox/config.yml:/etc/blackbox_exporter/config.yml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9115/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - aistack-network
+      - prefect-ai-network
+
+  pyinvoke-api:
+    build:
+      context: ./pyinvoke-api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:5000"
+    environment:
+      FLASK_ENV: production
+      INVOKE_API_PORT: 5000
+      INVOKE_API_TOKEN: ${INVOKE_API_TOKEN:-change-me-in-production}
+    volumes:
+      - ./flows:/app/flows:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./docker-compose.yml:/app/docker-compose.yml:ro
+      - ./.env:/app/.env:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - aistack-network
+      - prefect-ai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  md-parser:
+    build: ./services/md-parser
+    ports:
+      - "8091:8091"
+    environment:
+      - PORT=8091
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+    networks:
+      - aistack-network
+    restart: unless-stopped
+
+networks:
+  aistack-network:
+    driver: bridge
+    name: ${COMPOSE_PROJECT_NAME}-network
+
+  prefect-ai-network:
+    external: true
+    name: prefect-ai-network
+
+  prefect-scrapecraft-network:
+    external: true
+    name: prefect-scrapecraft-network
