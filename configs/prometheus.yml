@@ -36,3 +36,13 @@ scrape_configs:
   #   metrics_path: /metrics
   #   static_configs:
   #     - targets: ['hasura:8080']
+
+  # Raspberry Pi hardware metrics (via PyInvoke API SSH bridge)
+  - job_name: 'raspberry-pi'
+    scrape_interval: 30s
+    metrics_path: /pi/metrics
+    static_configs:
+      - targets: ['pyinvoke-api:5000']
+        labels:
+          instance: 'raspberry-pi'
+          host: 'clawd'
