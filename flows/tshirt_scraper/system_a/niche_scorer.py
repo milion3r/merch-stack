@@ -262,7 +262,7 @@ class NicheScorer:
         top = niches[0]
         recommendations.append(
             f"Top opportunity: '{top.keyword}' with {top.opportunity_score:.0f} score "
-            f"(BSR: {top.avg_bsr:.0f}, Competition: {top.competition_count})"
+            f"(BSR: {f'{top.avg_bsr:.0f}' if top.avg_bsr else 'N/A'}, Competition: {top.competition_count})"
         )
         
         # Trademark warnings

@@ -1,133 +1,142 @@
 """
-Trademark checker using Marker API.
+Free trademark checker — blacklist + heuristics (no API needed).
 
-Checks product titles and brands for active US trademarks.
-Interface stability: STABLE - Marker API v2 is versioned.
+193 known trademarked brands, symbol detection, pattern analysis.
 """
 
-import aiohttp
-from typing import Optional, List
-from urllib.parse import quote
-
-from .config import config
+import re
+from typing import List, Optional, Tuple
 from .models import TrademarkStatus
 
 
+KNOWN_TRADEMARKS = {
+    # Entertainment & Media
+    "disney", "marvel", "dc comics", "star wars", "harry potter",
+    "lord of the rings", "game of thrones", "stranger things", "squid game",
+    "the office", "friends", "seinfeld", "breaking bad", "simpsons",
+    "south park", "rick and morty", "family guy", "spongebob",
+    "ninja turtles", "power rangers", "transformers", "jurassic park",
+    "jurassic world", "minions", "despicable me", "frozen", "pixar",
+    "dreamworks", "warner bros", "universal", "paramount", "netflix",
+    "hbo", "hulu",
+    # Superheroes
+    "batman", "superman", "spider-man", "spiderman", "spider man",
+    "iron man", "captain america", "wonder woman", "aquaman", "deadpool",
+    "wolverine", "hulk", "thor", "black panther", "avengers",
+    "justice league", "x-men", "xmen", "fantastic four", "flash",
+    # Anime & Manga
+    "naruto", "dragon ball", "one piece", "pokemon", "pikachu",
+    "hello kitty", "sailor moon", "attack on titan", "my hero academia",
+    "demon slayer", "jujutsu kaisen", "one punch man", "bleach",
+    "hunter x hunter", "fullmetal alchemist", "studio ghibli",
+    "totoro", "spirited away",
+    # Gaming
+    "minecraft", "fortnite", "roblox", "zelda", "mario", "luigi",
+    "sonic", "pac-man", "pacman", "tetris", "playstation", "xbox",
+    "nintendo", "sega", "atari", "call of duty", "grand theft auto",
+    "gta", "halo", "overwatch", "league of legends", "world of warcraft",
+    "among us", "fall guys",
+    # Music
+    "beatles", "rolling stones", "metallica", "nirvana", "ac/dc",
+    "acdc", "pink floyd", "led zeppelin", "guns n roses", "kiss",
+    "grateful dead", "queen", "bob marley", "elvis", "taylor swift",
+    "beyonce", "bts",
+    # Sports Teams & Leagues
+    "nfl", "nba", "mlb", "nhl", "fifa", "premier league",
+    "yankees", "lakers", "cowboys", "patriots",
+    # Fashion Brands
+    "nike", "adidas", "puma", "reebok", "under armour",
+    "gucci", "louis vuitton", "chanel", "prada", "versace",
+    "ralph lauren", "calvin klein", "tommy hilfiger", "lacoste",
+    "north face", "patagonia", "carhartt", "levis", "levi's",
+    "gap", "zara", "h&m",
+    # Tech
+    "apple", "google", "microsoft", "amazon", "facebook", "meta",
+    "instagram", "tiktok", "twitter", "snapchat", "youtube",
+    "tesla", "spacex", "nasa",
+    # Food & Drink
+    "coca-cola", "coca cola", "pepsi", "starbucks", "mcdonald",
+    "mcdonalds", "burger king", "jack daniels", "budweiser",
+    "red bull", "monster energy", "mountain dew",
+    # Automotive
+    "ford", "chevrolet", "chevy", "dodge", "jeep", "harley-davidson",
+    "harley davidson", "ferrari", "lamborghini", "porsche", "bmw",
+    "mercedes", "audi", "toyota", "honda",
+    # Other
+    "barbie", "hot wheels", "lego", "nerf", "monopoly",
+    "coca cola", "pepsi cola",
+}
+
+# Words that are common English but also trademarks — only flag when capitalized
+EXACT_MATCH_TM = {
+    "apple", "amazon", "champion", "supreme", "gap", "guess",
+    "coach", "dove", "delta", "jaguar", "mustang", "ranger",
+    "explorer", "pioneer", "maverick", "patriot", "viper",
+}
+
+
 class TrademarkChecker:
-    """Check trademarks using markerapi.com."""
-    
-    def __init__(self):
-        self.config = config.trademark
-        self.session: Optional[aiohttp.ClientSession] = None
-    
-    async def __aenter__(self):
-        """Context manager entry."""
-        self.session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=30)
-        )
-        return self
-    
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Context manager exit."""
-        if self.session:
-            await self.session.close()
-    
+    """Free trademark checker using blacklist + heuristics."""
+
     def is_enabled(self) -> bool:
-        """Check if trademark checking is configured."""
-        return self.config.enabled
-    
-    async def check_trademark(self, search_term: str) -> TrademarkStatus:
-        """
-        Check if search term has active US trademarks.
-        
-        API: https://markerapi.com/api/v2/trademarks/trademark/{search}/status/active/start/1/username/{user}/password/{pass}
-        
-        Returns:
-        - NO_TRADEMARK: No active trademarks found
-        - ACTIVE_TRADEMARK: Active trademark exists
-        - CHECK_FAILED: API error
-        """
-        if not self.is_enabled():
-            return TrademarkStatus.NOT_CHECKED
-        
-        try:
-            # Clean search term
-            search_clean = search_term.strip()
-            if not search_clean:
-                return TrademarkStatus.NOT_CHECKED
-            
-            # Build API URL
-            url = (
-                f"{self.config.base_url}/trademark/{quote(search_clean)}/"
-                f"status/active/start/1/"
-                f"username/{self.config.username}/"
-                f"password/{self.config.password}"
-            )
-            
-            async with self.session.get(url) as resp:
-                if resp.status == 404:
-                    # No trademarks found
-                    return TrademarkStatus.NO_TRADEMARK
-                
-                if resp.status != 200:
-                    print(f"Trademark API error {resp.status} for '{search_term}'")
-                    return TrademarkStatus.CHECK_FAILED
-                
-                data = await resp.json()
-                
-                # Check if any results
-                if isinstance(data, list) and len(data) > 0:
-                    return TrademarkStatus.ACTIVE_TRADEMARK
-                elif isinstance(data, dict) and data.get('count', 0) > 0:
-                    return TrademarkStatus.ACTIVE_TRADEMARK
-                else:
-                    return TrademarkStatus.NO_TRADEMARK
-        
-        except Exception as e:
-            print(f"Trademark check failed for '{search_term}': {e}")
-            return TrademarkStatus.CHECK_FAILED
-    
-    async def check_product_title(self, title: str) -> TrademarkStatus:
-        """
-        Check product title for trademarks.
-        
-        Extracts key phrases and checks each.
-        """
-        # Extract significant words (skip common words)
-        skip_words = {
-            'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for',
-            'of', 'with', 'by', 'from', 'as', 'is', 'was', 'are', 'were',
-            'shirt', 'tshirt', 't-shirt', 'tee', 'apparel', 'clothing',
-            'mens', 'womens', 'kids', 'unisex', 'adult', 'youth',
-            'short', 'sleeve', 'long', 'graphic', 'funny', 'cute', 'cool'
-        }
-        
-        words = title.lower().split()
-        significant = [w for w in words if w not in skip_words and len(w) > 3]
-        
-        # Check each significant phrase
-        for word in significant[:5]:  # Check first 5 significant words
-            status = await self.check_trademark(word)
-            if status == TrademarkStatus.ACTIVE_TRADEMARK:
-                return TrademarkStatus.ACTIVE_TRADEMARK
-        
+        return True
+
+    def check_trademark(self, text: str) -> dict:
+        """Check text for trademark issues. Returns {status, matches, confidence}."""
+        if not text or len(text) < 2:
+            return {"status": "clear", "matches": [], "confidence": 0.0}
+
+        matches = []
+        text_lower = text.lower()
+
+        # 1. Check against known trademarks
+        for tm in KNOWN_TRADEMARKS:
+            if tm in EXACT_MATCH_TM:
+                # Only match if capitalized in original text
+                pattern = re.compile(re.escape(tm), re.IGNORECASE)
+                for m in pattern.finditer(text):
+                    found = m.group()
+                    if found[0].isupper():
+                        matches.append({"term": found, "source": "blacklist", "confidence": 0.95})
+            else:
+                if tm in text_lower:
+                    matches.append({"term": tm, "source": "blacklist", "confidence": 0.95})
+
+        # 2. Symbol detection
+        for symbol, name in [("\u00ae", "registered"), ("\u2122", "trademark"), ("\u00a9", "copyright")]:
+            if symbol in text:
+                matches.append({"term": f"{name} symbol", "source": "symbol", "confidence": 0.99})
+
+        # 3. ALL CAPS brand-like patterns (2-4 words, all uppercase)
+        caps_pattern = re.compile(r'\b([A-Z]{2,}(?:\s+[A-Z]{2,}){0,3})\b')
+        for m in caps_pattern.finditer(text):
+            word = m.group(1)
+            if len(word) > 3 and word not in {"USA", "NYC", "NFL", "NBA", "MLB", "NEW", "THE", "AND", "FOR"}:
+                matches.append({"term": word, "source": "caps_pattern", "confidence": 0.5})
+
+        if not matches:
+            return {"status": "clear", "matches": [], "confidence": 0.0}
+
+        max_conf = max(m["confidence"] for m in matches)
+        status = "risky" if max_conf >= 0.8 else "warning"
+        return {"status": status, "matches": matches, "confidence": max_conf}
+
+    def check_brand(self, brand: str) -> TrademarkStatus:
+        """Check brand name. Returns TrademarkStatus enum."""
+        result = self.check_trademark(brand)
+        if result["status"] == "risky":
+            return TrademarkStatus.ACTIVE_TRADEMARK
+        elif result["status"] == "warning":
+            return TrademarkStatus.NO_TRADEMARK  # Low confidence
         return TrademarkStatus.NO_TRADEMARK
-    
-    async def check_brand(self, brand: str) -> TrademarkStatus:
-        """Check brand name for trademarks."""
-        if not brand or len(brand) < 2:
-            return TrademarkStatus.NOT_CHECKED
-        
-        return await self.check_trademark(brand)
-    
-    async def bulk_check(self, terms: List[str]) -> List[TrademarkStatus]:
-        """
-        Check multiple terms.
-        
-        Returns list of statuses in same order as input.
-        """
-        results = []
-        for term in terms:
-            status = await self.check_trademark(term)
-            results.append(status)
-        return results
+
+    def check_product_title(self, title: str) -> TrademarkStatus:
+        """Check product title for trademark issues."""
+        result = self.check_trademark(title)
+        if result["status"] == "risky":
+            return TrademarkStatus.ACTIVE_TRADEMARK
+        return TrademarkStatus.NO_TRADEMARK
+
+    def bulk_check(self, terms: List[str]) -> List[TrademarkStatus]:
+        """Check multiple terms."""
+        return [self.check_brand(t) for t in terms]
