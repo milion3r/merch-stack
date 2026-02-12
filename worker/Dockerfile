@@ -23,7 +23,8 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 PIP_DEFAULT_TIMEOUT=60 PY
 
 COPY requirements.txt .
 RUN python -m pip install --upgrade pip setuptools wheel && \
-    pip install --prefer-binary -r requirements.txt
+    pip install --prefer-binary -r requirements.txt && \
+    python -c "import controlflow.agents.agent as m; p=m.__file__; c=open(p).read().replace('response.json(indent=2)','response.model_dump_json(indent=2)'); open(p,'w').write(c); print('Patched CF Pydantic v2')"
 
 # Copy worker source code
 COPY src/ ./src/
