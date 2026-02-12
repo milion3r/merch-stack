@@ -1,0 +1,483 @@
+================================================================================
+   DOKUMENTACJA SESJI: Amazon Merch Scraping Ecosystem
+   Od konfiguracji agentów do pełnego systemu 24/7
+   Data sesji: 2026-02-10 — 2026-02-12
+================================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 1. KONFIGURACJA EKOSYSTEMU AGENTÓW
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1.1 Stworzeni agenci specjalistyczni (Copilot CLI custom agents):
+
+  ┌─────────────────┬────────────────────────────────────────────────────┐
+  │ Agent           │ Rola                                               │
+  ├─────────────────┼────────────────────────────────────────────────────┤
+  │ prefect-ops     │ Specjalista Prefect ETL & Scraping (Polski)        │
+  │                 │ Docker Compose (8 serwisów), flows, deployments,   │
+  │                 │ work pools, monitoring. Stack: Prefect 3/Python    │
+  │                 │ 3.12, PostgreSQL, Hasura GraphQL, Prometheus/      │
+  │                 │ Grafana. API na localhost:4200                      │
+  ├─────────────────┼────────────────────────────────────────────────────┤
+  │ openclaw-ops    │ OpenClaw Platform Specialist                       │
+  │                 │ Gateway, browser automation, skills, cron/         │
+  │                 │ heartbeat, Lobster workflows, multi-agent routing, │
+  │                 │ sandboxing. Deploy na Pi via SSH/SCP               │
+  ├─────────────────┼────────────────────────────────────────────────────┤
+  │ architect       │ Architekt systemów                                 │
+  │                 │ Interface stability, backwards compatibility,      │
+  │                 │ scale thinking, architecture review, breaking      │
+  │                 │ change analysis, system design                     │
+  ├─────────────────┼────────────────────────────────────────────────────┤
+  │ forge-ops       │ Forge & Genie specialist                           │
+  │                 │ Projekty, taski, executory, worktrees, PM2, deploy │
+  └─────────────────┴────────────────────────────────────────────────────┘
+
+1.2 Infrastruktura:
+  - Raspberry Pi 4 ("clawd") — 192.168.1.45 — OpenClaw browser automation
+  - Windows PC — Docker Desktop z Prefect-ai-stack
+  - PyInvoke API — bridge SSH między Docker a Pi
+  - PostgreSQL — baza tshirt_db (shared między systemami)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 2. OPENCLAW — BROWSER AUTOMATION NA RASPBERRY PI
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+2.1 Architektura połączenia:
+  Windows Docker → PyInvoke API (Flask:5000) → SSH/Paramiko → Pi → OpenClaw CLI
+
+2.2 Dostępne akcje API:
+  POST /openclaw/navigate  → nawigacja przeglądarki do URL
+  POST /openclaw/evaluate  → wykonanie JavaScript w kontekście strony
+  POST /openclaw/snapshot  → zrzut ekranu
+  POST /openclaw/status    → status przeglądarki
+
+2.3 Profile przeglądarki:
+  - "openclaw" — domyślny profil (Chromium 144, headless, port 18800)
+  - "chrome" — alternatywny profil
+  - Każdy profil = osobny user-data-dir w ~/.openclaw/browser/
+
+2.4 CapSolver Integration:
+  - Rozszerzenie CapSolver zainstalowane w Chromium na Pi
+  - Automatyczne rozwiązywanie CAPTCHA Amazon
+  - Ścieżka: ~/.openclaw/capsolver-extension
+  - Konfiguracja klucza API w extension settings
+
+2.5 Kluczowe JS Extractors (battle-tested):
+  - JS_EXTRACT_PRODUCTS — ekstrakcja produktów z Amazon search
+    Selektor: div[data-component-type="s-search-result"][data-asin]
+    Pola: asin, title, price, rating, review_count, bought_past_month,
+          image_url, product_url (z fallback na /dp/{asin})
+  - JS_SIDEBAR_FILTERS — ekstrakcja filtrów z sidebaru Amazon
+  - JS_PRODUCT_DETAILS — szczegóły produktu (BSR, seller, merch, date)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 3. PYINVOKE API — BRIDGE MIĘDZY DOCKER A PI
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+3.1 Technologia: Flask REST API w Docker, Paramiko SSH do Pi
+3.2 Port: 5000 (internal), 8081 (external, localhost only)
+3.3 Auth: Bearer token (INVOKE_API_TOKEN)
+3.4 Endpointy:
+  GET  /health          → health check API
+  POST /invoke/<task>   → invoke tasks (stack.start, db.backup, etc.)
+  POST /openclaw/<action> → browser automation na Pi
+  GET  /pi/status       → JSON health Pi (temp, load, RAM, disk, throttle)
+  GET  /pi/metrics      → Prometheus-format metryki Pi
+
+3.5 Kluczowa implementacja:
+  - _get_openclaw_ssh() → lazy SSH connection z reconnect
+  - _openclaw_exec(cmd) → execute command na Pi, return stdout/stderr/rc
+  - Evaluate: JS zapisywany do /tmp na Pi, wykonywany przez cat pipe
+  - Rate limiting: 10 calls/60s
+  - Max timeout: 300s
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 4. PREFECT WORKFLOWS — EWOLUCJA OD PROSTYCH DO 24/7
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+4.1 Zbudowane workflows (chronologicznie):
+
+  ① daily_scrape.py
+     Pierwszy flow — prosty scraping keywords → produkty → DB
+     Status: działa, ale zastąpiony przez bardziej zaawansowane
+
+  ② filter_discovery_scraper.py
+     Systematyczne odkrywanie filtrów z sidebaru Amazon
+     Scraping produktów przez kombinacje filtrów
+     110+ filtrów odkrytych (Themes, Occasion, Pattern, etc.)
+
+  ③ fresh_products_discovery.py
+     Wyszukiwanie najnowszych produktów (Newest Arrivals sort)
+     Filtrowanie po seller: Amazon.com (Merch by Amazon)
+
+  ④ marvin_keyword_discovery.py
+     AI-powered keyword discovery przez Marvin (OpenAI)
+     Generowanie kreatywnych keyword kombinacji
+     Analiza trendów i sezonowości
+
+  ⑤ marvin_quality_gate.py
+     AI quality gate — Marvin ocenia jakość produktów
+     Filtruje szum i duplikaty
+     Priorytetyzuje produkty do enrichmentu
+
+  ⑥ intelligent_orchestrator.py
+     24/7 orchestrator z Marvin AI decision-making
+     Cykliczny: health check → AI decides action → execute → sleep
+     Self-healing: circuit breaker, retry, health monitoring
+
+  ⑦ cf_scraping_workflow.py
+     ControlFlow multi-agent workflow
+     Agent Planner (Marvin) + Agent Executor (OpenClaw)
+     Autonomiczne planowanie co scrapować następne
+
+4.2 Stack technologiczny workflows:
+  - Prefect 3.6.15 (Python 3.12)
+  - ControlFlow — multi-agent orchestration
+  - Marvin AI — keyword discovery, quality gate, decision making
+  - Google Trends (trendspyg) — trend analysis
+  - PostgreSQL — persistent storage
+  - Docker Compose — 8 serwisów
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 5. KONKURS SYSTEMÓW: SYSTEM A vs SYSTEM B
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+5.1 Cel: Dwa niezależne systemy scrapingu 24/7, porównanie jakości
+
+  SYSTEM A (Sub-agenci: architect + prefect-ops + openclaw-ops)
+  ─────────────────────────────────────────────────────────────
+  Architektura: Async (aiohttp/asyncpg)
+  Pliki: system_a/ (scraper.py, db.py, config.py, models.py,
+         trademark.py, trends.py, niche_scorer.py,
+         tasks/self_healing.py, flows/master_orchestrator.py)
+  Cechy:
+    ✅ Circuit breaker z 3 stanami (closed/open/half-open)
+    ✅ Distributed lock (PostgreSQL advisory locks)
+    ✅ Health monitoring (error rate, success/failure tracking)
+    ✅ Interruptible sleep (reaguje na shutdown)
+    ✅ Retry z exponential backoff
+    ✅ 7-fazowy orkiestrator (Keywords→Filters→FilterScrape→
+       KeywordScrape→Enrich→TM→NicheScore→Report)
+
+  SYSTEM B (Copilot bezpośrednio)
+  ────────────────────────────────
+  Architektura: Synchroniczny (requests/psycopg2)
+  Pliki: system_b/ (scraper.py, db.py, config.py, models.py,
+         trademark.py, trends.py, niche_scorer.py,
+         tasks/self_healing.py, flows/master_orchestrator.py)
+  Cechy:
+    ✅ Wbudowane merch detection (938 produktów = 53%)
+    ✅ 16 różnych źródeł odkrywania
+    ✅ Działał od pierwszego uruchomienia
+    ✅ Prostszy, czytelniejszy kod
+    ✅ Trademark checking (193-brand blacklist)
+
+5.2 Wyniki porównania:
+
+  ┌────────────────────────┬──────────┬──────────┐
+  │ Metryka                │ System A │ System B │
+  ├────────────────────────┼──────────┼──────────┤
+  │ Produkty total         │ 619      │ 1,772    │
+  │ Merch wykryte          │ N/A      │ 938      │
+  │ Filtry w DB            │ 202      │ —        │
+  │ Keywords w DB          │ 41       │ —        │
+  │ Nisze ocenione         │ 13       │ 1        │
+  │ Enriched (BSR)         │ 10       │ 13       │
+  │ TM sprawdzone          │ 50       │ 100      │
+  │ Wspólne ASINy (overlap)│ 209      │ 209      │
+  │ Średnia cena           │ $34.78   │ $30.96   │
+  │ Źródła odkrywania      │ 2        │ 16       │
+  ├────────────────────────┼──────────┼──────────┤
+  │ OCENA KOŃCOWA          │ 62/100   │ 69/100 🏆│
+  └────────────────────────┴──────────┴──────────┘
+
+5.3 Krytyczne bugi znalezione w System A:
+
+  BUG 1 [KRYTYCZNY]: evaluate() → result.get("result") zamiast
+    result.get("stdout") — OpenClaw API zwraca stdout, nie result
+  BUG 2 [KRYTYCZNY]: JS extractors bez JSON.stringify() —
+    stdout = "[object Object]" zamiast JSON
+  BUG 3 [KRYTYCZNY]: product_url = null — selektor h2 a nie
+    działał na pewnych layoutach Amazon, brak fallback URL
+  BUG 4 [ŚREDNI]: Format string f"{top.avg_bsr:.0f if ...}" —
+    niepoprawna składnia Pythona
+  BUG 5 [NISKI]: Profil "openclaw-a" nie istnieje na Pi
+
+5.4 Werdykt:
+  System B wygrywa ILOŚCIĄ i STABILNOŚCIĄ (działał od razu)
+  System A wygrywa ARCHITEKTURĄ (po naprawach — self-healing, circuit breaker)
+  Rekomendacja: Architektura A + kod B = idealny system
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 6. TRADEMARK CHECKING — DARMOWY SYSTEM
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+6.1 Implementacja: Free 193-brand blacklist + heurystyki
+6.2 Brak API — zero kosztów, zawsze aktywny
+6.3 Metody detekcji:
+  - Blacklist 193 znanych marek (Disney, Marvel, Nike, Star Wars, etc.)
+  - Symbole TM/R/C w tytule/brandzie
+  - ALL CAPS brand heuristic (potencjalny znak towarowy)
+6.4 Statusy: clear / active_trademark / potential_risk / not_checked
+6.5 Przykłady:
+  - "Star Wars Mandalorian" → active_trademark (blacklist hit)
+  - "Funny Cat Guitar" → clear
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 7. MARVIN AI & CONTROLFLOW — INTELIGENTNE WORKFLOW
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+7.1 Marvin AI (marvin-ai):
+  - Keyword discovery — generowanie kreatywnych keyword kombinacji
+  - Quality gate — ocena jakości produktów (1-10)
+  - Decision making — co scrapować następne w cyklu 24/7
+  - Trendy sezonowe — analiza czasu roku, świąt, eventów
+  - Model: OpenAI GPT (via Marvin library)
+
+7.2 ControlFlow:
+  - Multi-agent orchestration framework
+  - Agent Planner — AI planuje akcje scrapingu
+  - Agent Executor — wykonuje akcje przez OpenClaw
+  - State machine: plan → execute → evaluate → plan
+  - Autonomiczne decyzje bez interwencji człowieka
+
+7.3 Google Trends (trendspyg):
+  - Darmowa biblioteka do Google Trends
+  - Analiza popularności keywords w czasie
+  - Wykrywanie wschodzących trendów
+  - Porównanie nisz pod kątem popytu
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 8. SELF-HEALING & 24/7 MECHANIZMY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+8.1 Circuit Breaker (3 stany):
+  CLOSED → normalna praca, zlicza błędy
+  OPEN → za dużo błędów, blokuje requesty, czeka na recovery
+  HALF-OPEN → próbuje 1 request, jeśli OK → CLOSED, jeśli fail → OPEN
+
+8.2 Distributed Lock (PostgreSQL Advisory Locks):
+  - Zapewnia że tylko 1 instancja orkiestratora działa
+  - pg_try_advisory_lock(lock_id) — non-blocking
+  - Automatyczne zwolnienie przy disconnect
+
+8.3 Interruptible Sleep:
+  - Zamiast asyncio.sleep(3600) → sleep w 10s chunkach
+  - Reaguje na shutdown signal w ciągu 10s zamiast 1h
+
+8.4 Health Monitoring:
+  - Zlicza success/error operacje
+  - Error rate tracking
+  - Database connectivity check
+  - Circuit breaker state reporting
+
+8.5 Retry z Exponential Backoff:
+  - Max retries: konfigurowalne per-task
+  - Backoff: 2^attempt * base_delay
+  - CAPTCHA detection → natychmiastowe otwarcie circuit breaker
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 9. MONITORING RASPBERRY PI — GRAFANA DASHBOARD
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+9.1 Architektura monitoringu:
+  Pi (clawd) <-SSH<- PyInvoke API → /pi/metrics → Prometheus → Grafana
+
+9.2 Metryki zbierane co 30s:
+  - pi_cpu_temperature_celsius (gauge)
+  - pi_load_1m, pi_load_5m, pi_load_15m (gauges)
+  - pi_memory_total_bytes, pi_memory_used_bytes, pi_memory_available_bytes
+  - pi_disk_total_bytes, pi_disk_used_bytes
+  - pi_throttled (0=OK, 1=throttled)
+
+9.3 Grafana Dashboard "Raspberry Pi - OpenClaw Host":
+  - 4 gauge panele: CPU Temp, CPU Load, Memory %, Disk %
+  - 3 time series: Temperature History, Load History, Memory History
+  - 2 stat panele: Throttle Status, Disk Free
+  - Progi alertów: temp >60C yellow, >70C orange, >80C red
+  - Auto-refresh: 30s
+
+9.4 JSON endpoint /pi/status — pełny health check:
+  - CPU temp, freq, cores
+  - Load average (1/5/15 min)
+  - Memory (total/used/free/available + %)
+  - Disk (total/used/available + %)
+  - Throttle status + decode flag bitów
+  - Alerty: >80C CRITICAL, >70C WARNING, >90% RAM WARNING
+
+9.5 Throttle flag decoder (vcgencmd get_throttled):
+  Bit 0-3:  aktywne problemy NOW
+  Bit 16-19: problemy w przeszłości PAST (od boota)
+  - Bit 0/16: Under-voltage (zasilacz za słaby)
+  - Bit 1/17: Arm frequency capped
+  - Bit 2/18: Throttled
+  - Bit 3/19: Soft temperature limit
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 10. ZDALNY DOSTĘP DO PI — VNC & XRDP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+10.1 Desktop Pi:
+  - System: Raspberry Pi OS (Debian 13 Trixie, arm64)
+  - Window Manager: labwc (Wayland compositor)
+  - Display: Wayland + Xwayland (kompatybilność X11)
+  - Boot target: graphical.target
+  - GPU Memory: 76 MB
+
+10.2 wayvnc (VNC — natywny Wayland):
+  - Port: 5900
+  - Klient: RealVNC Viewer lub dowolny VNC client
+  - Adres: 192.168.1.45:5900
+  - Zalety: widzi TE SAMA sesje co HDMI, natywny Wayland
+  - Wady: wymaga instalacji klienta VNC na PC
+
+10.3 xRDP (Remote Desktop Protocol):
+  - Port: 3389
+  - Klient: wbudowany Windows mstsc.exe (zero instalacji)
+  - Adres: 192.168.1.45 (w Remote Desktop Connection)
+  - Login: pi + hasło
+  - Zalety: plynniejszy, clipboard, audio, zero instalacji na PC
+  - Wady: tworzy NOWA sesje (nie widzi sesji HDMI)
+
+10.4 Porównanie:
+  ┌──────────┬──────────────┬──────────────┐
+  │ Cecha    │ wayvnc (VNC) │ xRDP         │
+  ├──────────┼──────────────┼──────────────┤
+  │ Płynność │ ***          │ ****         │
+  │ Sesja    │ Ta sama      │ Nowa osobna  │
+  │ Klient   │ VNC Viewer   │ mstsc (wbud.)│
+  │ Clipboard│ Ograniczony  │ Pełny        │
+  │ Audio    │ Brak         │ Tak          │
+  └──────────┴──────────────┴──────────────┘
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 11. DOCKER COMPOSE STACK — 8 SERWISÓW
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ┌──────────────────┬─────────┬────────────────────────────────────┐
+  │ Serwis           │ Port    │ Rola                               │
+  ├──────────────────┼─────────┼────────────────────────────────────┤
+  │ prefect          │ 4200    │ Prefect Server (API + UI)          │
+  │ prefect-worker   │ —       │ Worker wykonujący flows            │
+  │ postgres         │ 5432    │ PostgreSQL (Prefect + tshirt_db)   │
+  │ hasura           │ 8080    │ Hasura GraphQL Engine              │
+  │ pyinvoke-api     │ 8081    │ REST API (bridge do Pi + tasks)    │
+  │ prometheus       │ 9090    │ Metryki i monitoring               │
+  │ grafana          │ 3000    │ Dashboardy i wizualizacja          │
+  │ blackbox-exporter│ 9115    │ HTTP health probing                │
+  └──────────────────┴─────────┴────────────────────────────────────┘
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 12. BAZA DANYCH — SCHEMAT tshirt_db
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  System A tabele (bez prefiksu):
+    products          — główna tabela produktów (619 rekordów)
+    keywords          — słowa kluczowe do scrapowania (41)
+    filters           — filtry Amazon sidebar (202)
+    niches            — ocenione nisze (13)
+    scrape_sessions   — logi sesji scrapingu
+
+  System B tabele (prefiks sb_):
+    sb_products       — produkty System B (1,772 rekordów)
+    sb_niches         — nisze System B (1)
+    sb_runs           — logi uruchomień
+
+  Izolacja: Systemy mają oddzielne tabele, mogą działać równolegle
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 13. GIT HISTORIA — KLUCZOWE COMMITY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  55fd67a feat: Raspberry Pi hardware monitoring via Grafana
+  4aff51b docs: comparison report v2 + 100 product exports
+  39a5347 fix(system-a): product_url null bug, JS selector dedup
+  4763f5e Checkpoint: Dual system competition - A vs B comparison
+  458d4e5 Checkpoint: 823 products, 7 flows, filter discovery, 24/7
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 14. PLIKI WYJŚCIOWE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Raporty:
+    flows/tshirt_scraper/raport_porownawczy_v2.txt  — porównanie A vs B
+    flows/tshirt_scraper/raport_porownawczy.txt     — raport v1
+
+  Eksporty produktów (CSV):
+    flows/tshirt_scraper/system_a_100_products.csv  — 100 produktów System A
+    flows/tshirt_scraper/system_b_100_products.csv  — 100 produktów System B
+
+  Dashboardy Grafana:
+    configs/grafana/dashboards/ai-stack-overview.json   — przegląd serwisów
+    configs/grafana/dashboards/raspberry-pi.json        — monitoring Pi
+
+  Dokumentacja:
+    docs/session-summary-2026-02-12.txt                 — ten dokument
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 15. LEKCJE I WNIOSKI
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  1) Sub-agenci produkują lepszą ARCHITEKTURE ale gorszy KOD
+    → Zaawansowane wzorce (circuit breaker, distributed lock)
+    → Ale 3 krytyczne bugi wymagające near-complete rewrite
+
+  2) OpenClaw API zwraca "stdout" nie "result"
+    → Każdy evaluate musi parsować stdout jako JSON
+    → Double-serialized JSON (JSON.stringify → stdout → json.loads x2)
+
+  3) Amazon zmienia layout produktów na search results
+    → h2 a selektor czasem zwraca null
+    → ZAWSZE mieć fallback: URL z ASIN (/dp/{asin})
+    → Dedup na poziomie JS (Set) i Python (seen set)
+
+  4) Monitoring hardware Pi jest krytyczny dla 24/7
+    → Throttling = spowolnienie scrapingu bez błędów
+    → Prometheus metrics przez SSH bridge = zero instalacji na Pi
+
+  5) Docker na Windows + Python strings = problemy z quoting
+    → Unikać python -c z cudzysłowami
+    → Używać temp plików lub docker exec -i z pipe
+
+  6) SQLAlchemy gkpj error w Prefect 3.6.15 jest kosmetyczny
+    → Race condition w task run creation
+    → Nie wpływa na działanie workflows
+
+  7) Pi z desktopem graficznym (labwc) niepotrzebnie zużywa RAM
+    → OpenClaw działa headless, nie potrzebuje GUI
+    → Opcja: sudo systemctl set-default multi-user.target
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ 16. NASTĘPNE KROKI
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  [ ] Uruchomić oba systemy w trybie 24/7 (cycles=0)
+  [ ] Merge najlepszych elementów A+B w jeden system
+  [ ] Dodać Grafana alerty (email/webhook przy temp >70C)
+  [ ] Rozważyć wyłączenie GUI na Pi (oszczędność ~200MB RAM)
+  [ ] Dodać node_exporter na Pi dla pełniejszych metryk
+  [ ] Zbudować dashboard Grafana dla samego scrapingu (produkty/h, errors/h)
+  [ ] Optymalizacja: enrichment batch size, parallel scraping
+
+
+================================================================================
+  Repozytorium: H:\Docker-repo\Prefect-ai-stack
+  Raspberry Pi: clawd (192.168.1.45)
+================================================================================
