@@ -72,7 +72,7 @@ FILTER_SECTIONS_PRIORITY = [
 RATE_LIMITS = {
     "openclaw": {"page_delay": 4, "keyword_delay": 20, "max_pages": 7},
     "apify": {"batch_size": 50, "cool_off": 2},
-    "oxylabs": {"req_per_sec": 5, "burst": 10},
+    "oxylabs": {"req_per_min": 16, "burst": 5},  # 1000/hr per key = ~16/min
 }
 
 # === PYINVOKE API ===

@@ -1,0 +1,389 @@
+"""MD Enrichment Flow — Prefect workflow (optimized v2).
+
+Takes products from keyword_research_products (bestsellers, per BKW),
+calls MerchDominator batch_history for all ASINs at once (10x faster).
+
+Logic per product:
+  1. MD found=false → fallback to Oxylabs product detail
+  2. MD newest_date > 4 days old → fallback to Oxylabs product detail
+  3. If BSR > 1,200,000 for 3 consecutive products → skip to next BKW
+  4. Save enriched data (md_bsr, md_price, md_sales, md_data_points + history)
+
+Products with BSR too high (skipped) are NOT saved to enriched table.
+"""
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from prefect import flow, task, get_run_logger
+
+from scrapers.merchdominator_client import MerchDominatorClient
+from scrapers.oxylabs_client import OxylabsClient
+from scrapers.md_enrichment_db import (
+    init_enrichment_tables,
+    get_bestseller_products_for_keyword,
+    get_all_keywords_ordered,
+    save_enriched_product,
+    mark_analyzed,
+    mark_keyword_analyzed,
+    update_workflow_progress,
+    get_conn,
+)
+
+BSR_SKIP_THRESHOLD = 1_200_000
+BSR_SKIP_CONSECUTIVE = 3
+STALE_DAYS = 4
+MD_BATCH_CONCURRENCY = 10
+
+
+def parse_bsr_from_oxylabs(product_data: dict) -> dict:
+    """Extract BSR and price from Oxylabs amazon_product response."""
+    results = product_data.get("results", [{}])
+    content = results[0].get("content", {}) if results else {}
+
+    bsr = None
+    bsr_cat = None
+    # Try sales_rank (array of dicts with ladder)
+    for sr in content.get("sales_rank", content.get("sales_ranks", [])):
+        ladder = sr.get("ladder", [])
+        names = " ".join(n.get("name", "").lower() for n in ladder)
+        if "clothing" in names or "fashion" in names:
+            bsr = sr.get("rank")
+            bsr_cat = ladder[-1].get("name") if ladder else None
+            break
+    # Fallback: first rank
+    if bsr is None:
+        ranks = content.get("sales_rank", content.get("sales_ranks", []))
+        if ranks:
+            bsr = ranks[0].get("rank")
+            ladder = ranks[0].get("ladder", [])
+            bsr_cat = ladder[-1].get("name") if ladder else None
+
+    price = None
+    if content.get("price"):
+        price = content["price"]
+    elif content.get("price_upper"):
+        price = content["price_upper"]
+
+    sales_vol = content.get("sales_volume")
+
+    return {"bsr": bsr, "bsr_category": bsr_cat, "price": price, "sales_volume": sales_vol}
+
+
+@task(name="enrich_product_md", retries=1, retry_delay_seconds=5, cache_policy=None)
+def enrich_single_product(
+    asin: str,
+    keyword: str,
+    product: dict,
+    md_result,
+    ox_client: OxylabsClient,
+    use_oxylabs: bool = False,
+) -> dict:
+    """Enrich single product with pre-fetched MD data + optional Oxylabs fallback."""
+    logger = get_run_logger()
+    logger.info(f"  Enriching {asin} (pos={product.get('pos')})")
+
+    enriched = {
+        "asin": asin,
+        "keyword": keyword,
+        "title": product.get("title"),
+        "brand": product.get("brand"),
+        "price": product.get("price"),
+        "image_url": product.get("image_url"),
+        "rating": product.get("rating"),
+        "reviews_count": product.get("reviews_count"),
+        "pos": product.get("pos"),
+        "md_found": False,
+        "md_bsr": None,
+        "md_price": None,
+        "md_sales": None,
+        "md_data_points": 0,
+        "md_newest_date": None,
+        "md_oldest_date": None,
+        "md_history": None,
+        "ox_bsr": None,
+        "ox_bsr_category": None,
+        "ox_price": None,
+        "ox_sales_volume": None,
+        "data_source": "none",
+    }
+
+    if md_result and md_result.found and md_result.data_points > 0:
+        enriched["md_found"] = True
+        enriched["md_bsr"] = md_result.latest_bsr
+        enriched["md_price"] = md_result.latest_price
+        enriched["md_sales"] = md_result.latest_sales
+        enriched["md_data_points"] = md_result.data_points
+        enriched["md_newest_date"] = md_result.newest_date
+        enriched["md_oldest_date"] = md_result.oldest_date
+        enriched["data_source"] = "md"
+
+        history_for_chart = []
+        for hp in md_result.history[:90]:
+            history_for_chart.append({
+                "d": hp.bsr_date,
+                "b": hp.rank,
+                "p": hp.price,
+                "s": hp.estimated_sales,
+            })
+        enriched["md_history"] = json.dumps(history_for_chart)
+
+        logger.info(
+            f"    MD: BSR={md_result.latest_bsr}, price=${md_result.latest_price}, "
+            f"sales={md_result.latest_sales}, points={md_result.data_points}, "
+            f"newest={md_result.newest_date}"
+        )
+    else:
+        logger.info(f"    MD: not found, fallback to Oxylabs")
+
+    # Oxylabs fallback if needed
+    if use_oxylabs:
+        try:
+            ox_data = ox_client.get_product(asin)
+            parsed = parse_bsr_from_oxylabs(ox_data)
+            enriched["ox_bsr"] = parsed["bsr"]
+            enriched["ox_bsr_category"] = parsed["bsr_category"]
+            enriched["ox_price"] = parsed["price"]
+            enriched["ox_sales_volume"] = parsed["sales_volume"]
+            if not enriched["md_found"]:
+                enriched["data_source"] = "oxylabs"
+            else:
+                enriched["data_source"] = "md+oxylabs"
+            logger.info(
+                f"    OX: BSR={parsed['bsr']}, price=${parsed['price']}, "
+                f"vol={parsed['sales_volume']}"
+            )
+        except Exception as e:
+            logger.warning(f"    OX failed for {asin}: {e}")
+
+    effective_bsr = enriched["md_bsr"] or enriched["ox_bsr"]
+    enriched["_effective_bsr"] = effective_bsr
+
+    return enriched
+
+
+def _is_stale(newest_date: str) -> bool:
+    """Check if MD data is stale (> STALE_DAYS old)."""
+    if not newest_date:
+        return True
+    try:
+        newest = datetime.strptime(newest_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) - newest > timedelta(days=STALE_DAYS)
+    except ValueError:
+        return False
+
+
+@flow(name="md-enrichment-flow", log_prints=True)
+def md_enrichment_flow() -> dict:
+    """Enrich keyword research products with MD/Oxylabs BSR data (batch optimized).
+
+    Processes BKW keywords one by one. For each keyword:
+      1. Batch-fetch MD history for ALL ASINs at once (10x faster)
+      2. Determine which need Oxylabs fallback (not found / stale)
+      3. Process Oxylabs fallbacks sequentially (rate-limited)
+      4. Apply BSR skip logic and save results in batch commit
+    """
+    logger = get_run_logger()
+    logger.info("MD Enrichment Flow starting (batch optimized v2)")
+
+    init_enrichment_tables()
+
+    md_client = MerchDominatorClient()
+    ox_client = OxylabsClient()
+
+    keywords = get_all_keywords_ordered()
+    logger.info(f"Keywords to process: {len(keywords)}")
+
+    total_enriched = 0
+    total_skipped = 0
+    total_oxylabs_calls = 0
+    keywords_completed = 0
+
+    update_workflow_progress("md_enrichment", status="running", current_step="enriching",
+                             items_total=len(keywords), items_done=0, progress_pct=0)
+
+    for kw_idx, keyword in enumerate(keywords):
+        logger.info(f"\n{'='*60}")
+        logger.info(f"[{kw_idx+1}/{len(keywords)}] BKW: '{keyword[:50]}'")
+
+        update_workflow_progress("md_enrichment", current_keyword=keyword,
+                                 items_done=kw_idx,
+                                 progress_pct=round(kw_idx / len(keywords) * 100, 1))
+
+        products = get_bestseller_products_for_keyword(keyword)
+        if not products:
+            logger.info("  No unanalyzed bestseller products, marking complete")
+            mark_keyword_analyzed(keyword)
+            keywords_completed += 1
+            continue
+
+        logger.info(f"  {len(products)} products to enrich")
+
+        # --- BATCH MD FETCH (the big optimization) ---
+        asins = [p["asin"] for p in products]
+        batch_start = time.time()
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            md_results, batch_stats = loop.run_until_complete(
+                md_client.batch_history(asins, concurrency=MD_BATCH_CONCURRENCY)
+            )
+        except RuntimeError as e:
+            if "token expired" in str(e).lower():
+                logger.error(f"MD TOKEN EXPIRED: {e}")
+                update_workflow_progress("md_enrichment", status="error",
+                                         details={"error": str(e)})
+                return {"error": str(e), "keywords_processed": keywords_completed}
+            raise
+        finally:
+            loop.close()
+
+        batch_elapsed = time.time() - batch_start
+        logger.info(
+            f"  MD batch: {batch_stats.found}/{batch_stats.total} found, "
+            f"{batch_stats.errors} errors, {batch_elapsed:.1f}s"
+        )
+
+        # Map results by ASIN
+        md_map = {r.asin: r for r in md_results}
+
+        # --- Determine which need Oxylabs fallback ---
+        consecutive_high_bsr = 0
+        bkw_enriched = 0
+        bkw_skipped = 0
+        skip_rest = False
+
+        # Collect enrichment results for batch commit
+        enrichment_batch = []
+
+        for p_idx, product in enumerate(products):
+            asin = product["asin"]
+            md_result = md_map.get(asin)
+
+            if skip_rest:
+                mark_analyzed(asin, keyword)
+                bkw_skipped += 1
+                continue
+
+            # Determine if Oxylabs fallback needed
+            needs_oxylabs = False
+            if not md_result or not md_result.found or md_result.data_points == 0:
+                needs_oxylabs = True
+            elif _is_stale(md_result.newest_date):
+                logger.info(f"    MD stale ({md_result.newest_date}), fallback to Oxylabs")
+                needs_oxylabs = True
+
+            result = enrich_single_product(
+                asin=asin,
+                keyword=keyword,
+                product=product,
+                md_result=md_result,
+                ox_client=ox_client,
+                use_oxylabs=needs_oxylabs,
+            )
+
+            if needs_oxylabs:
+                total_oxylabs_calls += 1
+
+            effective_bsr = result.pop("_effective_bsr", None)
+
+            # Check BSR skip logic
+            if effective_bsr and effective_bsr > BSR_SKIP_THRESHOLD:
+                consecutive_high_bsr += 1
+                logger.info(
+                    f"    BSR {effective_bsr:,} > {BSR_SKIP_THRESHOLD:,} "
+                    f"(consecutive: {consecutive_high_bsr}/{BSR_SKIP_CONSECUTIVE})"
+                )
+                if consecutive_high_bsr >= BSR_SKIP_CONSECUTIVE:
+                    logger.info(f"  ⏭ Skipping rest of BKW (3 consecutive high BSR)")
+                    skip_rest = True
+                    mark_analyzed(asin, keyword)
+                    bkw_skipped += 1
+                    continue
+            else:
+                consecutive_high_bsr = 0
+
+            # Collect for batch save
+            enrichment_batch.append((result, asin, keyword))
+            bkw_enriched += 1
+
+        # --- BATCH SAVE (single transaction) ---
+        if enrichment_batch:
+            with get_conn() as conn:
+                with conn.cursor() as cur:
+                    for result, asin, kw in enrichment_batch:
+                        cur.execute("""
+                            INSERT INTO keyword_products_enriched (
+                                asin, keyword, title, brand, price, image_url,
+                                rating, reviews_count, pos,
+                                md_found, md_bsr, md_price, md_sales,
+                                md_data_points, md_newest_date, md_oldest_date, md_history,
+                                ox_bsr, ox_bsr_category, ox_price, ox_sales_volume,
+                                data_source
+                            ) VALUES (
+                                %(asin)s, %(keyword)s, %(title)s, %(brand)s, %(price)s, %(image_url)s,
+                                %(rating)s, %(reviews_count)s, %(pos)s,
+                                %(md_found)s, %(md_bsr)s, %(md_price)s, %(md_sales)s,
+                                %(md_data_points)s, %(md_newest_date)s, %(md_oldest_date)s,
+                                %(md_history)s,
+                                %(ox_bsr)s, %(ox_bsr_category)s, %(ox_price)s, %(ox_sales_volume)s,
+                                %(data_source)s
+                            )
+                            ON CONFLICT (asin, keyword) DO UPDATE SET
+                                md_found = EXCLUDED.md_found,
+                                md_bsr = EXCLUDED.md_bsr,
+                                md_price = EXCLUDED.md_price,
+                                md_sales = EXCLUDED.md_sales,
+                                md_data_points = EXCLUDED.md_data_points,
+                                md_newest_date = EXCLUDED.md_newest_date,
+                                md_oldest_date = EXCLUDED.md_oldest_date,
+                                md_history = EXCLUDED.md_history,
+                                ox_bsr = EXCLUDED.ox_bsr,
+                                ox_bsr_category = EXCLUDED.ox_bsr_category,
+                                ox_price = EXCLUDED.ox_price,
+                                ox_sales_volume = EXCLUDED.ox_sales_volume,
+                                data_source = EXCLUDED.data_source,
+                                enriched_at = NOW()
+                        """, result)
+                        cur.execute("""
+                            UPDATE keyword_research_products
+                            SET md_analyzed = TRUE
+                            WHERE asin = %s AND keyword = %s
+                        """, (asin, kw))
+                    conn.commit()
+            logger.info(f"  Batch saved {len(enrichment_batch)} products in single transaction")
+
+        total_enriched += bkw_enriched
+        total_skipped += bkw_skipped
+        keywords_completed += 1
+
+        logger.info(
+            f"  BKW done: enriched={bkw_enriched}, skipped={bkw_skipped}"
+        )
+
+    summary = {
+        "keywords_processed": keywords_completed,
+        "total_enriched": total_enriched,
+        "total_skipped": total_skipped,
+        "total_oxylabs_calls": total_oxylabs_calls,
+        "quota_remaining": ox_client.get_quota_status(),
+    }
+
+    logger.info(f"\n{'='*60}")
+    logger.info(f"MD ENRICHMENT COMPLETE")
+    logger.info(
+        f"Keywords: {keywords_completed}, Enriched: {total_enriched}, "
+        f"Skipped: {total_skipped}, Oxylabs calls: {total_oxylabs_calls}"
+    )
+    logger.info(f"{'='*60}")
+
+    update_workflow_progress("md_enrichment", status="sleeping",
+                             current_keyword=None, current_step="done",
+                             items_done=keywords_completed, progress_pct=100,
+                             details={"enriched": total_enriched, "skipped": total_skipped})
+
+    return summary

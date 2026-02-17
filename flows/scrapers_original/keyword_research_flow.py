@@ -1,0 +1,342 @@
+"""Keyword Research Flow — Prefect workflow.
+
+Per keyword runs 5 Oxylabs amazon_search queries:
+  1. Bestsellers page 1 (price $13.39-$23, seller: Amazon)
+  2. Bestsellers page 2
+  3. Bestsellers page 3 → saves total_results_count from here
+  4. Featured page 1
+  5. Newest Arrivals page 1
+
+All products saved with keyword, sort_type, page, position.
+Keyword stats (total_results) saved from bestseller page 3.
+"""
+import logging
+import time
+from typing import Optional
+from prefect import flow, task, get_run_logger
+
+from scrapers.oxylabs_client import OxylabsClient
+from scrapers.config import AMAZON_SELLER_ID
+from scrapers.keyword_research_db import (
+    init_keyword_research_tables,
+    save_search_results,
+    save_keyword_stats,
+    get_queued_keywords,
+    update_keyword_status,
+    get_next_keywords_to_process,
+    update_workflow_progress,
+)
+
+PRICE_MIN = 13.39
+PRICE_MAX = 23.00
+
+AUTO_APPROVE_THRESHOLD = 1000  # < 1000 results = auto-approve, >= 1000 = pending
+
+# Sort values for Oxylabs amazon_search
+SORT_BESTSELLERS = "bestsellers"
+SORT_FEATURED = "featured"
+SORT_NEWEST = "most_recent"
+
+DEFAULT_KEYWORDS = [
+    "If You Understand This 18436572 Funny Mechanic Car Guy T-Shirt",
+    "Easily Distracted by Old Cars Classic Car Guy Funny Vintage T-Shirt",
+    "Just One More Car Part I Promise - Car Enthusiast Gift T-Shirt",
+]
+
+
+@task(name="bs_check_keyword", retries=1, retry_delay_seconds=10, cache_policy=None)
+def bs_check_keyword(client: OxylabsClient, keyword: str) -> dict:
+    """Quick check: scrape only BS page 3 to get total_results_count.
+
+    Returns dict with total_results and auto/pending decision.
+    """
+    logger = get_run_logger()
+    logger.info(f"BS-check: '{keyword[:60]}'")
+
+    data = client.search_products(
+        query=keyword,
+        pages=1,
+        start_page=3,
+        sort_by=SORT_BESTSELLERS,
+        seller=AMAZON_SELLER_ID,
+        price_min=PRICE_MIN,
+        price_max=PRICE_MAX,
+    )
+
+    results = data.get("results", [{}])
+    content = results[0].get("content", {}) if results else {}
+    total_results = content.get("total_results_count", 0) or 0
+
+    if total_results < AUTO_APPROVE_THRESHOLD:
+        status = "auto_approved"
+        logger.info(f"  → {total_results} results < {AUTO_APPROVE_THRESHOLD} → AUTO-APPROVED ✅")
+    else:
+        status = "pending"
+        logger.info(f"  → {total_results} results ≥ {AUTO_APPROVE_THRESHOLD} → PENDING (needs approval) ⏳")
+
+    update_keyword_status(keyword, status, total_results)
+
+    return {
+        "keyword": keyword,
+        "total_results": total_results,
+        "status": status,
+    }
+
+
+@flow(name="keyword-bs-check-flow", log_prints=True)
+def keyword_bs_check_flow() -> dict:
+    """Phase 1: Check queued keywords — BS p3 only (1 API call each).
+
+    < 1000 results → auto_approved (will be scraped next cycle)
+    ≥ 1000 results → pending (needs manual approval in dashboard)
+    """
+    logger = get_run_logger()
+    init_keyword_research_tables()
+
+    queued = get_queued_keywords("queued")
+    if not queued:
+        logger.info("No queued keywords to check")
+        update_workflow_progress("keyword_research", status="idle", current_keyword=None, current_step=None)
+        return {"checked": 0}
+
+    logger.info(f"BS-checking {len(queued)} queued keywords")
+    client = OxylabsClient()
+    results = []
+
+    update_workflow_progress("keyword_research", status="running", current_step="bs_check",
+                             items_total=len(queued), items_done=0, progress_pct=0)
+
+    for i, kw_row in enumerate(queued):
+        update_workflow_progress("keyword_research", current_keyword=kw_row["keyword"],
+                                 items_done=i, progress_pct=round(i / len(queued) * 100, 1))
+        result = bs_check_keyword(client, kw_row["keyword"])
+        results.append(result)
+
+    auto = sum(1 for r in results if r["status"] == "auto_approved")
+    pending = sum(1 for r in results if r["status"] == "pending")
+    logger.info(f"BS-check done: {auto} auto-approved, {pending} pending")
+
+    return {
+        "checked": len(results),
+        "auto_approved": auto,
+        "pending": pending,
+        "quota_remaining": client.get_quota_status(),
+    }
+
+
+def parse_all_results(content: dict) -> list[dict]:
+    """Parse ALL result types from search response (organic + paid + amazons_choices)."""
+    products = []
+    result_groups = content.get("results", {})
+
+    for result_type in ["organic", "paid", "amazons_choices", "suggested"]:
+        items = result_groups.get(result_type, [])
+        for item in items:
+            asin = item.get("asin")
+            if not asin:
+                continue
+            products.append({
+                **item,
+                "result_type": result_type,
+            })
+
+    return products
+
+
+@task(name="search_keyword_sort", retries=1, retry_delay_seconds=10)
+def search_keyword_sort(client: OxylabsClient, keyword: str,
+                        sort_by: str, page: int) -> dict:
+    """Run one Oxylabs search request and save results."""
+    logger = get_run_logger()
+
+    sort_label = {
+        SORT_BESTSELLERS: "bestsellers",
+        SORT_FEATURED: "featured",
+        SORT_NEWEST: "newest",
+    }.get(sort_by, sort_by)
+
+    logger.info(f"Searching '{keyword[:50]}...' sort={sort_label} page={page}")
+
+    data = client.search_products(
+        query=keyword,
+        pages=1,
+        start_page=page,
+        sort_by=sort_by,
+        seller=AMAZON_SELLER_ID,
+        price_min=PRICE_MIN,
+        price_max=PRICE_MAX,
+    )
+
+    results = data.get("results", [{}])
+    content = results[0].get("content", {}) if results else {}
+
+    # Parse products
+    products = parse_all_results(content)
+
+    # Meta info
+    total_results = content.get("total_results_count", 0)
+    last_visible_page = content.get("last_visible_page", 0)
+    refinements = content.get("refinements")
+
+    # Count result types
+    result_groups = content.get("results", {})
+    result_types = {}
+    for rtype in ["organic", "paid", "amazons_choices", "suggested"]:
+        items = result_groups.get(rtype, [])
+        if items:
+            result_types[rtype] = len(items)
+
+    # Save to DB
+    saved = save_search_results(keyword, sort_label, page, products,
+                                {"total_results": total_results})
+
+    logger.info(
+        f"  {sort_label} p{page}: {len(products)} products ({saved} saved), "
+        f"total_results={total_results}, last_page={last_visible_page}, "
+        f"types={result_types}"
+    )
+
+    return {
+        "keyword": keyword,
+        "sort_type": sort_label,
+        "page": page,
+        "products_found": len(products),
+        "products_saved": saved,
+        "total_results_count": total_results,
+        "last_visible_page": last_visible_page,
+        "refinements": refinements,
+        "result_types": result_types,
+    }
+
+
+@flow(name="keyword-research-flow", log_prints=True)
+def keyword_research_flow(keywords: Optional[list[str]] = None) -> dict:
+    """Run keyword research for all keywords.
+
+    Per keyword: 3 bestseller pages + 1 featured + 1 newest = 5 requests.
+    Total_results_count taken from bestseller page 3 (or last available page).
+
+    If no keywords passed, uses approved/auto_approved from queue, then DEFAULT_KEYWORDS.
+    """
+    logger = get_run_logger()
+
+    if keywords is None:
+        # Pull from queue first
+        queue_kws = get_next_keywords_to_process()
+        if queue_kws:
+            keywords = queue_kws
+            logger.info(f"Using {len(keywords)} keywords from queue (approved/auto_approved)")
+        else:
+            keywords = DEFAULT_KEYWORDS
+            logger.info(f"No queued keywords, using {len(keywords)} default keywords")
+
+    logger.info(f"Keyword Research Flow starting with {len(keywords)} keywords")
+    logger.info(f"Price filter: ${PRICE_MIN}-${PRICE_MAX}, Seller: Amazon")
+
+    # Init DB tables
+    init_keyword_research_tables()
+
+    client = OxylabsClient()
+    all_results = []
+    total_api_calls = 0
+
+    update_workflow_progress("keyword_research", status="running", current_step="scraping",
+                             items_total=len(keywords), items_done=0, progress_pct=0)
+
+    for kw_idx, keyword in enumerate(keywords):
+        logger.info(f"\n{'='*60}")
+        logger.info(f"[{kw_idx+1}/{len(keywords)}] Keyword: '{keyword}'")
+        logger.info(f"{'='*60}")
+
+        update_workflow_progress("keyword_research", current_keyword=keyword,
+                                 items_done=kw_idx,
+                                 progress_pct=round(kw_idx / len(keywords) * 100, 1))
+        logger.info(f"\n{'='*60}")
+        logger.info(f"[{kw_idx+1}/{len(keywords)}] Keyword: '{keyword}'")
+        logger.info(f"{'='*60}")
+
+        keyword_total_results = None
+        keyword_last_page = None
+        keyword_refinements = None
+        keyword_result_types = {}
+        bestseller_pages_scraped = 0
+
+        # --- Bestsellers pages 1, 2, 3 ---
+        for page in range(1, 4):
+            result = search_keyword_sort(client, keyword, SORT_BESTSELLERS, page)
+            total_api_calls += 1
+
+            # Always update from latest page
+            keyword_last_page = result["last_visible_page"]
+
+            if page == 1:
+                keyword_refinements = result.get("refinements")
+
+            # Track result types across all pages
+            for rtype, count in result.get("result_types", {}).items():
+                keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count
+
+            bestseller_pages_scraped = page
+
+            # If no products found, this keyword has fewer pages
+            if result["products_found"] == 0:
+                logger.info(f"  No more results at page {page}, stopping bestseller pages")
+                break
+
+            # total_results_count from the LAST bestseller page (page 3 preferred)
+            if result["total_results_count"]:
+                keyword_total_results = result["total_results_count"]
+
+            all_results.append(result)
+
+        # --- Featured page 1 ---
+        result = search_keyword_sort(client, keyword, SORT_FEATURED, 1)
+        total_api_calls += 1
+        for rtype, count in result.get("result_types", {}).items():
+            keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count
+        all_results.append(result)
+
+        # --- Newest Arrivals page 1 ---
+        result = search_keyword_sort(client, keyword, SORT_NEWEST, 1)
+        total_api_calls += 1
+        for rtype, count in result.get("result_types", {}).items():
+            keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count
+        all_results.append(result)
+
+        # --- Save keyword stats ---
+        save_keyword_stats(
+            keyword=keyword,
+            total_results=keyword_total_results or 0,
+            last_visible_page=keyword_last_page or 0,
+            bestseller_pages=bestseller_pages_scraped,
+            refinements=keyword_refinements,
+            result_types=keyword_result_types,
+        )
+
+        logger.info(
+            f"[{kw_idx+1}/{len(keywords)}] '{keyword[:40]}' done: "
+            f"total_results={keyword_total_results}, "
+            f"pages={keyword_last_page}, "
+            f"types={keyword_result_types}"
+        )
+
+    # Summary
+    total_saved = sum(r.get("products_saved", 0) for r in all_results)
+    summary = {
+        "keywords_processed": len(keywords),
+        "total_api_calls": total_api_calls,
+        "total_products_saved": total_saved,
+        "quota_remaining": client.get_quota_status(),
+    }
+
+    logger.info(f"\n{'='*60}")
+    logger.info(f"KEYWORD RESEARCH COMPLETE")
+    logger.info(f"Keywords: {len(keywords)}, API calls: {total_api_calls}, Saved: {total_saved}")
+    logger.info(f"Quota: {summary['quota_remaining']}")
+    logger.info(f"{'='*60}")
+
+    update_workflow_progress("keyword_research", status="sleeping",
+                             current_keyword=None, current_step="done",
+                             items_done=len(keywords), progress_pct=100)
+
+    return summary

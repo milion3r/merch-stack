@@ -46,10 +46,9 @@ def get_service_url(name):
     urls = {
         'prefect': ('http://prefect:4200/api/health', 'http://localhost:4200/api/health'),
         'hasura': ('http://hasura:8080/healthz', 'http://localhost:8080/healthz'),
-        'flowise': ('http://flowise:3000', 'http://localhost:3000'),
         'pyinvoke-api': ('http://pyinvoke-api:5000/health', 'http://localhost:8081/health'),
         'prometheus': ('http://prometheus:9090/-/healthy', 'http://localhost:9090/-/healthy'),
-        'grafana': ('http://grafana:3000/api/health', 'http://localhost:3001/api/health'),
+        'grafana': ('http://grafana:3000/api/health', 'http://localhost:3000/api/health'),
     }
     internal, external = urls.get(name, ('', ''))
     return internal if in_container() else external
@@ -124,7 +123,6 @@ def test(c, detailed=False, service=None):
     services_urls = {
         'prefect': get_service_url('prefect'),
         'hasura': get_service_url('hasura'),
-        'flowise': get_service_url('flowise'),
         'pyinvoke-api': get_service_url('pyinvoke-api'),
         'prometheus': get_service_url('prometheus'),
         'grafana': get_service_url('grafana'),
@@ -140,7 +138,6 @@ def test(c, detailed=False, service=None):
         ).ok,
         'prefect': lambda: requests.get(get_service_url('prefect'), timeout=5).status_code == 200,
         'hasura': lambda: requests.get(get_service_url('hasura'), timeout=5).status_code == 200,
-        'flowise': lambda: requests.get(get_service_url('flowise'), timeout=5).status_code == 200,
         'pyinvoke-api': lambda: requests.get(get_service_url('pyinvoke-api'), timeout=5).status_code == 200,
         'prometheus': lambda: requests.get(get_service_url('prometheus'), timeout=5).status_code == 200,
         'grafana': lambda: requests.get(get_service_url('grafana'), timeout=5).status_code == 200,
@@ -197,7 +194,7 @@ def db_backup(c):
     backup_path = BACKUP_DIR / timestamp
     backup_path.mkdir(parents=True, exist_ok=True)
     
-    databases = [os.getenv('POSTGRES_DB', 'aistack_db'), 'flowise_db']
+    databases = [os.getenv('POSTGRES_DB', 'prefect_db')]
     
     for db in databases:
         output_file = backup_path / f"{db}.dump.gz"
@@ -223,7 +220,7 @@ def db_backup(c):
 def db_restore(c, backup_dir, database=None):
     """Restore databases from backup"""
     load_env()
-    user = os.getenv('POSTGRES_USER', 'aistack')
+    user = os.getenv('POSTGRES_USER', 'postgres')
     password = os.getenv('POSTGRES_PASSWORD', '')
     backup_path = Path(backup_dir)
     
@@ -231,7 +228,7 @@ def db_restore(c, backup_dir, database=None):
         raise FileNotFoundError(f"Backup directory not found: {backup_path}")
     
     for dump_file in backup_path.glob("*.dump.gz"):
-        db_name = 'flowise_db' if 'flowise' in dump_file.name else os.getenv('POSTGRES_DB', 'aistack_db')
+        db_name = os.getenv('POSTGRES_DB', 'prefect_db')
         
         if database and database != db_name:
             continue
@@ -244,31 +241,6 @@ def db_restore(c, backup_dir, database=None):
         )
     
     print("✅ Restore completed")
-
-@task
-def db_ensure_flowise(c):
-    """Ensure flowise_db exists"""
-    load_env()
-    user = os.getenv('POSTGRES_USER', 'aistack')
-    password = os.getenv('POSTGRES_PASSWORD', '')
-    
-    query = "SELECT 1 FROM pg_database WHERE datname='flowise_db'"
-    result = c.run(
-        f'{COMPOSE_CMD} exec -T postgres bash -lc '
-        f'"PGPASSWORD={password} psql -U {user} -d postgres -tAc \\"{query}\\""',
-        hide=True, warn=True
-    )
-    
-    if result.stdout.strip() == "1":
-        print("✅ flowise_db already exists")
-    else:
-        print("📦 Creating flowise_db...")
-        c.run(
-            f'{COMPOSE_CMD} exec -T postgres bash -lc '
-            f'"PGPASSWORD={password} createdb -U {user} flowise_db"',
-            warn=True
-        )
-        print("✅ flowise_db created")
 
 # Cleanup Tasks
 @task
@@ -363,7 +335,6 @@ stack.add_task(exec, name="exec")
 db = Collection("db")
 db.add_task(db_backup, "backup")
 db.add_task(db_restore, "restore")
-db.add_task(db_ensure_flowise, "ensure-flowise")
 
 cleanup = Collection("cleanup")
 cleanup.add_task(clean_containers, "containers")

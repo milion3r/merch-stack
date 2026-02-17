@@ -8,3 +8,15 @@ datasources:
     url: http://prometheus:9090
     isDefault: true
     editable: true
+
+  - name: PostgreSQL
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    database: tshirt_db
+    user: postgres
+    editable: true
+    jsonData:
+      sslmode: disable
+    secureJsonData:
+      password: postgres

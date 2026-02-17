@@ -78,12 +78,21 @@ services:
       # Native OpenAI key (optional)
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      # Marvin/OpenRouter configuration
-      MARVIN_OPENAI_API_BASE: https://openrouter.ai/api/v1
-      MARVIN_OPENAI_MODEL: ${OPENROUTER_MODEL:-x-ai/grok-4-fast:free}
-      MARVIN_OPENAI_API_KEY: ${OPENROUTER_API_KEY:-}
+      # Marvin AI configuration (local gateway)
+      MARVIN_OPENAI_BASE_URL: ${OPENAI_BASE_URL:-http://host.docker.internal:8317/v1}
+      MARVIN_OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MARVIN_MODEL: ${MARVIN_MODEL:-gemini-2.5-flash}
+      # ControlFlow configuration
+      CONTROLFLOW_LLM_MODEL: openai/${CONTROLFLOW_MODEL:-gemini-2.5-flash}
       # Global OpenAI-compatible base for clients that read OPENAI_BASE_URL
-      OPENAI_BASE_URL: https://openrouter.ai/api/v1
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-http://host.docker.internal:8317/v1}
+      # SOCKS proxy through Pi wlan1 (SIM card) for scraping
+      SCRAPING_PROXY: socks5h://${OPENCLAW_HOST:-192.168.1.45}:1080
+      # RapidAPI Oxylabs Scraper
+      RAPIDAPI_KEYS: ${RAPIDAPI_KEYS:-}
+      RAPIDAPI_HOST: ${RAPIDAPI_HOST:-amazon-data-scraper-api3.p.rapidapi.com}
+      # Standard proxy env vars — NOT set globally to avoid breaking Docker internal comms
+      # Use SCRAPING_PROXY in scraper code: proxies={"https": os.environ["SCRAPING_PROXY"]}
     depends_on:
       prefect:
         condition: service_healthy
@@ -108,6 +117,215 @@ services:
       - aistack-network
       - prefect-ai-network
       - prefect-scrapecraft-network
+
+  scraper-runner:
+    build:
+      context: ./worker
+      args:
+        PREFECT_VERSION: ${PREFECT_VERSION}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_EXTRA_INDEX_URL: ${PIP_EXTRA_INDEX_URL:-}
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    environment:
+      PREFECT_API_URL: http://prefect:${PREFECT_PORT}/api
+      PREFECT_LOGGING_LEVEL: ${PREFECT_LOGGING_LEVEL:-INFO}
+      RAPIDAPI_KEYS: ${RAPIDAPI_KEYS:-}
+      RAPIDAPI_HOST: ${RAPIDAPI_HOST:-amazon-data-scraper-api3.p.rapidapi.com}
+      MERCHDOMINATOR_TOKEN: ${MERCHDOMINATOR_TOKEN:-}
+      TSHIRT_DB_HOST: postgres
+      TSHIRT_DB_PORT: 5432
+      TSHIRT_DB_NAME: tshirt_db
+      TSHIRT_DB_USER: postgres
+      TSHIRT_DB_PASSWORD: postgres
+    depends_on:
+      prefect:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command: ["python", "/opt/prefect/flows/continuous_runner.py"]
+    volumes:
+      - ./flows:/opt/prefect/flows
+      - ./data:/opt/prefect/data
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "continuous_runner"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - aistack-network
+
+  scraper-runner-dev:
+    build:
+      context: ./worker
+      args:
+        PREFECT_VERSION: ${PREFECT_VERSION}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_EXTRA_INDEX_URL: ${PIP_EXTRA_INDEX_URL:-}
+    restart: "no"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+    environment:
+      PREFECT_API_URL: http://prefect:${PREFECT_PORT}/api
+      PREFECT_LOGGING_LEVEL: ${PREFECT_LOGGING_LEVEL:-INFO}
+      RAPIDAPI_KEYS_DEV: ${RAPIDAPI_KEYS_DEV:-}
+      RAPIDAPI_HOST: ${RAPIDAPI_HOST:-amazon-data-scraper-api3.p.rapidapi.com}
+      MERCHDOMINATOR_TOKEN: ${MERCHDOMINATOR_TOKEN:-}
+      TSHIRT_DB_HOST: postgres
+      TSHIRT_DB_PORT: 5432
+      TSHIRT_DB_NAME: tshirt_db
+      TSHIRT_DB_USER: postgres
+      TSHIRT_DB_PASSWORD: postgres
+    depends_on:
+      prefect:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command: ["python", "/opt/prefect/flows/continuous_runner_dev.py"]
+    volumes:
+      - ./flows:/opt/prefect/flows
+      - ./data:/opt/prefect/data
+    networks:
+      - aistack-network
+
+  harvest-runner:
+    build:
+      context: ./worker
+      args:
+        PREFECT_VERSION: ${PREFECT_VERSION}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_EXTRA_INDEX_URL: ${PIP_EXTRA_INDEX_URL:-}
+    restart: unless-stopped
+    profiles: ["harvest"]
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+    environment:
+      PREFECT_API_URL: http://prefect:${PREFECT_PORT}/api
+      PREFECT_LOGGING_LEVEL: ${PREFECT_LOGGING_LEVEL:-INFO}
+      RAPIDAPI_KEYS: ${RAPIDAPI_KEYS:-}
+      RAPIDAPI_HOST: ${RAPIDAPI_HOST:-amazon-data-scraper-api3.p.rapidapi.com}
+      MERCHDOMINATOR_TOKEN: ${MERCHDOMINATOR_TOKEN:-}
+      TSHIRT_DB_HOST: postgres
+      TSHIRT_DB_PORT: 5432
+      TSHIRT_DB_NAME: tshirt_db
+      TSHIRT_DB_USER: postgres
+      TSHIRT_DB_PASSWORD: postgres
+    depends_on:
+      prefect:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command: ["python", "/opt/prefect/flows/continuous_harvest_runner.py"]
+    volumes:
+      - ./flows:/opt/prefect/flows
+      - ./data:/opt/prefect/data
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "continuous_harvest_runner"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - aistack-network
+
+  keyword-research-runner:
+    build:
+      context: ./worker
+      args:
+        PREFECT_VERSION: ${PREFECT_VERSION}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_EXTRA_INDEX_URL: ${PIP_EXTRA_INDEX_URL:-}
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+    environment:
+      PREFECT_API_URL: http://prefect:${PREFECT_PORT}/api
+      PREFECT_LOGGING_LEVEL: ${PREFECT_LOGGING_LEVEL:-INFO}
+      RAPIDAPI_KEYS: ${RAPIDAPI_KEYS:-}
+      RAPIDAPI_KEYS_DEV: ${RAPIDAPI_KEYS_DEV:-}
+      RAPIDAPI_HOST: ${RAPIDAPI_HOST:-amazon-data-scraper-api3.p.rapidapi.com}
+      TSHIRT_DB_HOST: postgres
+      TSHIRT_DB_PORT: 5432
+      TSHIRT_DB_NAME: tshirt_db
+      TSHIRT_DB_USER: postgres
+      TSHIRT_DB_PASSWORD: postgres
+    depends_on:
+      prefect:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command: ["python", "/opt/prefect/flows/continuous_keyword_research.py"]
+    volumes:
+      - ./flows:/opt/prefect/flows
+      - ./data:/opt/prefect/data
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "continuous_keyword_research"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - aistack-network
+
+  md-enrichment-runner:
+    build:
+      context: ./worker
+      args:
+        PREFECT_VERSION: ${PREFECT_VERSION}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_EXTRA_INDEX_URL: ${PIP_EXTRA_INDEX_URL:-}
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+    environment:
+      PREFECT_API_URL: http://prefect:${PREFECT_PORT}/api
+      PREFECT_LOGGING_LEVEL: ${PREFECT_LOGGING_LEVEL:-INFO}
+      RAPIDAPI_KEYS: ${RAPIDAPI_KEYS:-}
+      RAPIDAPI_KEYS_DEV: ${RAPIDAPI_KEYS_DEV:-}
+      RAPIDAPI_HOST: ${RAPIDAPI_HOST:-amazon-data-scraper-api3.p.rapidapi.com}
+      MERCHDOMINATOR_TOKEN: ${MERCHDOMINATOR_TOKEN:-}
+      TSHIRT_DB_HOST: postgres
+      TSHIRT_DB_PORT: 5432
+      TSHIRT_DB_NAME: tshirt_db
+      TSHIRT_DB_USER: postgres
+      TSHIRT_DB_PASSWORD: postgres
+    depends_on:
+      prefect:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command: ["python", "/opt/prefect/flows/continuous_md_enrichment.py"]
+    volumes:
+      - ./flows:/opt/prefect/flows
+      - ./data:/opt/prefect/data
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "continuous_md_enrichment"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - aistack-network
 
   hasura:
     image: hasura/graphql-engine:${HASURA_VERSION}
@@ -202,11 +420,17 @@ services:
       FLASK_ENV: production
       INVOKE_API_PORT: 5000
       INVOKE_API_TOKEN: ${INVOKE_API_TOKEN:-change-me-in-production}
+      PREFECT_API_URL: http://prefect:4200/api
+      OPENCLAW_HOST: ${OPENCLAW_HOST:-192.168.1.45}
+      OPENCLAW_USER: ${OPENCLAW_USER:-pi}
     volumes:
       - ./flows:/app/flows:ro
       - /var/run/docker.sock:/var/run/docker.sock
       - ./docker-compose.yml:/app/docker-compose.yml:ro
       - ./.env:/app/.env:ro
+      - pyinvoke-ssh:/home/apiuser/.ssh
+      - ./pyinvoke-api/invoke_api.py:/app/invoke_api.py:ro
+      - ./pyinvoke-api/tasks.py:/app/tasks.py:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -244,3 +468,6 @@ networks:
   prefect-scrapecraft-network:
     external: true
     name: prefect-scrapecraft-network
+
+volumes:
+  pyinvoke-ssh:

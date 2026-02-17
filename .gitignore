@@ -1,3 +1,9 @@
+# Data (postgres volumes, queues)
+data/
+
+# Security assessments (sensitive)
+SECURITY_*.md
+
 # Python
 __pycache__/
 *.py[cod]
@@ -112,3 +118,6 @@ Our-Prefect-docs/
 langgraph-stack/langgraph-stack/
 mcp_python_toolbox/
 prefect-learning/
+
+# API keys
+docs/rapidapi-keys.txt
