@@ -440,6 +440,9 @@ def md_enrichment_flow(test_mode: bool = False, test_keyword: str = "") -> dict:
     ox_client = OxylabsClient()
 
     keywords = get_all_keywords_ordered()
+    if not keywords:
+        logger.info("No keywords to process — exiting early")
+        return {"keywords_processed": 0, "total_enriched": 0, "skipped": True}
     logger.info(f"Keywords to process: {len(keywords)}")
 
     total_enriched = 0

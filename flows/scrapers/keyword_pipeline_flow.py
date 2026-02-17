@@ -4,8 +4,9 @@ Phases:
   1. BS-check: Quick check queued keywords (1 API call each)
   2. Research: Full keyword research for approved keywords (5 API calls each)
   3. Snowball: Extract new keywords from top-selling product titles (DB only)
+  4. Trigger: Auto-trigger md-enrichment deployment for new products
 
-Designed to run as a Prefect deployment with interval scheduling.
+Designed to run as a Prefect deployment with cron scheduling.
 Replaces the while-True loop in continuous_keyword_research.py.
 """
 import logging
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 @flow(
     name="keyword-pipeline",
     log_prints=True,
-    timeout_seconds=1800,
+    timeout_seconds=14400,
     retries=1,
     retry_delay_seconds=60,
 )
@@ -100,6 +101,22 @@ def keyword_pipeline_flow(test_mode: bool = False, test_keyword: str = "") -> di
             if monthly_rem < min_quota:
                 log.warning(f"⚠️ QUOTA LOW: {monthly_rem} < {min_quota}")
                 result["quota_warning"] = True
+
+    # Auto-trigger md-enrichment if research produced new products
+    products_saved = result.get("research", {}).get("total_products_saved", 0)
+    if products_saved > 0:
+        try:
+            from prefect.deployments import run_deployment
+            log.info(f"🚀 Triggering md-enrichment for {products_saved} new products...")
+            md_run = run_deployment(
+                name="md-enrichment-flow/md-enrichment",
+                timeout=0,
+                as_subflow=False,
+            )
+            log.info(f"🚀 md-enrichment triggered (run={md_run.id})")
+            result["md_enrichment_triggered"] = str(md_run.id)
+        except Exception as e:
+            log.warning(f"Failed to auto-trigger md-enrichment: {e}")
 
     log.info("=" * 60)
     log.info("KEYWORD PIPELINE — Cycle complete")

@@ -42,7 +42,8 @@ def deploy():
     )
     print("✅ Deployed: keyword-pipeline (PAUSED, cron every 4h, concurrency=1)")
 
-    # MD enrichment — cron every 3 hours
+    # MD enrichment — cron every 15 min (exits fast if no BKW to process)
+    # Also auto-triggered by keyword-pipeline after saving new products
     md_flow = flow.from_source(
         source=FLOWS_DIR,
         entrypoint="scrapers/md_enrichment_flow.py:md_enrichment_flow",
@@ -50,14 +51,14 @@ def deploy():
     md_flow.deploy(
         name="md-enrichment",
         work_pool_name=WORK_POOL,
-        cron="30 */3 * * *",
+        cron="*/15 * * * *",
         tags=["enrichment", "md"],
         paused=True,
         concurrency_limit=1,
         parameters={},
         ignore_warnings=True,
     )
-    print("✅ Deployed: md-enrichment (PAUSED, cron every 3h, concurrency=1)")
+    print("✅ Deployed: md-enrichment (PAUSED, cron/15min + event trigger, concurrency=1)")
 
     print("\nActivate via Prefect UI or CLI:")
     print("  prefect deployment resume 'keyword-pipeline/keyword-pipeline'")
