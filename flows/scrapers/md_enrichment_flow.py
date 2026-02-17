@@ -210,8 +210,199 @@ def _is_stale(newest_date: str) -> bool:
         return False
 
 
+def _init_test_results_table():
+    """Create test_run_results table if not exists."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS test_run_results (
+                    id SERIAL PRIMARY KEY,
+                    flow_run_id TEXT,
+                    keyword TEXT,
+                    results JSONB,
+                    log JSONB,
+                    settings_used JSONB,
+                    created_at TIMESTAMPTZ DEFAULT NOW()
+                )
+            """)
+            conn.commit()
+
+
+def _run_test_mode(test_keyword: str = "") -> dict:
+    """Real test: process 1 keyword with full MD+OX pipeline, log rules, save to test_run_results."""
+    logger = get_run_logger()
+    logger.info("🧪 TEST MODE — processing 1 keyword, results to test_run_results")
+
+    init_enrichment_tables()
+    _init_test_results_table()
+
+    # Load settings
+    init_settings_table()
+    bsr_skip = get_setting_int("bsr_skip_threshold", 1_200_000)
+    bsr_consec = get_setting_int("bsr_skip_consecutive", 3)
+    stale_days = get_setting_int("stale_days", 4)
+    md_concurrency = get_setting_int("md_batch_concurrency", 10)
+    process_mode = get_setting("process_mode", "skip_high_bsr")
+    auto_on = get_setting_bool("auto_research_enabled", True)
+    auto_bsr = get_setting_int("auto_research_bsr_threshold", 500_000)
+
+    settings_snapshot = {
+        "bsr_skip_threshold": bsr_skip,
+        "bsr_skip_consecutive": bsr_consec,
+        "stale_days": stale_days,
+        "process_mode": process_mode,
+        "auto_research_enabled": auto_on,
+        "auto_research_bsr_threshold": auto_bsr,
+    }
+    logger.info(f"Settings: {settings_snapshot}")
+
+    # Pick keyword with available products
+    if test_keyword:
+        keyword = test_keyword
+    else:
+        keywords = get_all_keywords_ordered()
+        if not keywords:
+            logger.warning("No keywords to test")
+            return {"error": "No keywords available"}
+        # Find first keyword that has unanalyzed products
+        keyword = None
+        for kw in keywords:
+            prods = get_bestseller_products_for_keyword(kw)
+            if prods:
+                keyword = kw
+                break
+        if not keyword:
+            logger.warning("All keywords fully analyzed, no products to test")
+            return {"error": "Wszystkie keywordy przetworzone — brak produktów do testu"}
+
+    logger.info(f"Test keyword: '{keyword}'")
+    products = get_bestseller_products_for_keyword(keyword)
+    if not products:
+        logger.warning(f"No unanalyzed products for '{keyword}'")
+        return {"error": f"No products for '{keyword}'"}
+
+    logger.info(f"Products to process: {len(products)}")
+
+    # MD batch fetch (real API — free)
+    md_client = MerchDominatorClient()
+    ox_client = OxylabsClient()
+    asins = [p["asin"] for p in products]
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        md_results, batch_stats = loop.run_until_complete(
+            md_client.batch_history(asins, concurrency=md_concurrency)
+        )
+    finally:
+        loop.close()
+
+    md_map = {r.asin: r for r in md_results}
+    logger.info(f"MD batch: {batch_stats.found}/{batch_stats.total} found")
+
+    # Process each product with full rule logging
+    decision_log = []
+    consecutive = 0
+    skip_rest = False
+    stats = {"enriched": 0, "skipped_bsr": 0, "auto_researched": 0,
+             "oxylabs_fallback": 0, "skipped_rest": 0}
+
+    for idx, product in enumerate(products):
+        asin = product["asin"]
+        entry = {"idx": idx + 1, "asin": asin,
+                 "title": (product.get("title") or "")[:60], "rules": []}
+
+        if skip_rest:
+            entry["action"] = "skipped_rest"
+            entry["rules"].append(f"⏭ SKIP — {bsr_consec} kolejnych > {bsr_skip:,}")
+            stats["skipped_rest"] += 1
+            decision_log.append(entry)
+            continue
+
+        md_result = md_map.get(asin)
+
+        # Determine Oxylabs need
+        needs_ox = False
+        if not md_result or not md_result.found or md_result.data_points == 0:
+            needs_ox = True
+            entry["rules"].append("MD: not found → Oxylabs fallback")
+        elif _is_stale(md_result.newest_date):
+            needs_ox = True
+            entry["rules"].append(f"MD stale ({md_result.newest_date}) → Oxylabs fallback")
+        else:
+            entry["rules"].append(f"MD found: BSR {md_result.latest_bsr:,}, Sales {md_result.latest_sales}")
+
+        # Real enrichment (calls Oxylabs if needed)
+        result = enrich_single_product(
+            asin=asin, keyword=keyword, product=product,
+            md_result=md_result, ox_client=ox_client, use_oxylabs=needs_ox,
+        )
+
+        if needs_ox:
+            stats["oxylabs_fallback"] += 1
+            ox_bsr = result.get("ox_bsr")
+            if ox_bsr:
+                entry["rules"].append(f"OX BSR: {ox_bsr:,}")
+
+        effective_bsr = result.pop("_effective_bsr", None)
+        entry["effective_bsr"] = effective_bsr
+        entry["source"] = result.get("data_source", "unknown")
+
+        # BSR skip logic
+        if process_mode == "skip_high_bsr" and effective_bsr and effective_bsr > bsr_skip:
+            consecutive += 1
+            entry["action"] = "skipped_bsr"
+            entry["rules"].append(
+                f"⏭ BSR {effective_bsr:,} > {bsr_skip:,} (kolejny: {consecutive}/{bsr_consec})")
+            stats["skipped_bsr"] += 1
+            if consecutive >= bsr_consec:
+                skip_rest = True
+                entry["rules"].append(f"🛑 {bsr_consec} kolejnych → SKIP reszty")
+        else:
+            consecutive = 0
+            entry["action"] = "saved"
+            if effective_bsr:
+                entry["rules"].append(f"✅ BSR {effective_bsr:,} ≤ {bsr_skip:,} → ZAPISZ")
+            stats["enriched"] += 1
+
+            if auto_on and effective_bsr and effective_bsr < auto_bsr:
+                entry["rules"].append(f"🎯 BSR < {auto_bsr:,} → auto-research tytuł")
+                stats["auto_researched"] += 1
+
+        decision_log.append(entry)
+
+    # Save results to test_run_results (NOT to enriched table, NOT marking analyzed)
+    from prefect.context import get_run_context
+    try:
+        ctx = get_run_context()
+        flow_run_id = str(ctx.flow_run.id) if ctx and ctx.flow_run else None
+    except Exception:
+        flow_run_id = None
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO test_run_results (flow_run_id, keyword, results, log, settings_used)
+                VALUES (%s, %s, %s, %s, %s)
+            """, (flow_run_id, keyword, json.dumps(stats), json.dumps(decision_log),
+                  json.dumps(settings_snapshot)))
+            conn.commit()
+
+    logger.info(f"🧪 TEST COMPLETE — enriched={stats['enriched']}, skipped={stats['skipped_bsr']}, "
+                f"auto_research={stats['auto_researched']}, ox_fallback={stats['oxylabs_fallback']}")
+
+    return {
+        "type": "live",
+        "keyword": keyword,
+        "products_total": len(products),
+        "settings_used": settings_snapshot,
+        "results": stats,
+        "log": decision_log,
+    }
+
+
 @flow(name="md-enrichment-flow", log_prints=True)
-def md_enrichment_flow() -> dict:
+def md_enrichment_flow(test_mode: bool = False, test_keyword: str = "") -> dict:
     """Enrich keyword research products with MD/Oxylabs BSR data (batch optimized).
 
     Processes BKW keywords one by one. For each keyword:
@@ -219,7 +410,12 @@ def md_enrichment_flow() -> dict:
       2. Determine which need Oxylabs fallback (not found / stale)
       3. Process Oxylabs fallbacks sequentially (rate-limited)
       4. Apply BSR skip logic and save results in batch commit
+
+    When test_mode=True: processes 1 keyword, logs rules, saves to test_run_results.
     """
+    if test_mode:
+        return _run_test_mode(test_keyword)
+
     logger = get_run_logger()
     logger.info("MD Enrichment Flow starting (batch optimized v2)")
 
