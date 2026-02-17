@@ -303,6 +303,122 @@ def enqueue_snowball_keywords(candidates: list[dict], max_per_tier: int = 50) ->
     return added
 
 
+@task(name="measure_snowball_quality")
+def measure_snowball_quality() -> dict:
+    """Measure quality of recent snowball cycle.
+    
+    Checks what % of recently scraped keywords produced good products (BSR < 500k).
+    Returns quality metrics and recommendation (continue/reset).
+    """
+    log = get_run_logger()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            # Last 20 scraped keywords quality
+            cur.execute("""
+                SELECT 
+                    s.keyword,
+                    count(DISTINCT e.asin) FILTER (WHERE e.md_bsr IS NOT NULL) as enriched,
+                    count(DISTINCT e.asin) FILTER (WHERE e.md_bsr < 500000) as good,
+                    count(DISTINCT e.asin) FILTER (WHERE e.md_bsr < 100000) as great
+                FROM keyword_research_stats s
+                LEFT JOIN keyword_research_products p ON p.keyword = s.keyword
+                LEFT JOIN keyword_products_enriched e ON e.asin = p.asin
+                GROUP BY s.keyword, s.scraped_at
+                ORDER BY s.scraped_at DESC
+                LIMIT 20
+            """)
+            recent = cur.fetchall()
+
+            # Overall stats
+            cur.execute("""
+                SELECT
+                    count(DISTINCT asin) as total_asins,
+                    count(DISTINCT asin) FILTER (WHERE md_bsr < 100000) as tier_a,
+                    count(DISTINCT asin) FILTER (WHERE md_bsr BETWEEN 100000 AND 499999) as tier_b,
+                    count(DISTINCT asin) FILTER (WHERE md_bsr BETWEEN 500000 AND 799999) as tier_c,
+                    count(DISTINCT asin) FILTER (WHERE md_bsr BETWEEN 800000 AND 1199999) as tier_d,
+                    count(DISTINCT asin) FILTER (WHERE md_bsr >= 1200000) as tier_e
+                FROM keyword_products_enriched
+                WHERE md_bsr IS NOT NULL
+            """)
+            overall = cur.fetchone()
+
+    # Calculate recent quality
+    total_enriched = sum(r[1] for r in recent)
+    total_good = sum(r[2] for r in recent)
+    total_great = sum(r[3] for r in recent)
+    
+    quality_pct = round(100.0 * total_good / max(total_enriched, 1), 1)
+    great_pct = round(100.0 * total_great / max(total_enriched, 1), 1)
+
+    # Barren keywords = 0 good products
+    barren_count = sum(1 for r in recent if r[2] == 0 and r[1] > 0)
+    barren_pct = round(100.0 * barren_count / max(len(recent), 1), 1)
+
+    # Decision thresholds
+    # STALE: >60% barren keywords OR <5% good products → snowball exhausted
+    # WARN:  >40% barren OR <10% good → quality declining
+    # OK:    otherwise
+    if barren_pct > 60 or quality_pct < 5:
+        health = "STALE"
+    elif barren_pct > 40 or quality_pct < 10:
+        health = "WARN"
+    else:
+        health = "OK"
+
+    result = {
+        "health": health,
+        "recent_keywords": len(recent),
+        "recent_enriched": total_enriched,
+        "recent_good": total_good,
+        "recent_great": total_great,
+        "quality_pct": quality_pct,
+        "great_pct": great_pct,
+        "barren_pct": barren_pct,
+        "barren_count": barren_count,
+        "total_asins": overall[0],
+        "pyramid": {
+            "A_under100k": overall[1],
+            "B_100k_500k": overall[2],
+            "C_500k_800k": overall[3],
+            "D_800k_1200k": overall[4],
+            "E_over1200k": overall[5],
+        },
+    }
+
+    log.info(f"SNOWBALL QUALITY: {health}")
+    log.info(f"  Recent 20 keywords: {quality_pct}% good (BSR<500k), "
+             f"{great_pct}% great (BSR<100k), {barren_pct}% barren")
+    log.info(f"  Pyramid: A={overall[1]} B={overall[2]} C={overall[3]} "
+             f"D={overall[4]} E={overall[5]}")
+
+    return result
+
+
+@task(name="reset_snowball")
+def reset_snowball() -> int:
+    """Reset snowball: remove unscraped snowball keywords from queue.
+    
+    Keeps manually added/approved keywords. Only removes auto_approved
+    that haven't been scraped yet.
+    """
+    log = get_run_logger()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                DELETE FROM keyword_queue
+                WHERE status = 'auto_approved'
+                AND keyword NOT IN (SELECT DISTINCT keyword FROM keyword_research_stats)
+            """)
+            removed = cur.rowcount
+            conn.commit()
+
+    log.info(f"SNOWBALL RESET: removed {removed} unscraped auto_approved keywords")
+    return removed
+
+
 @flow(name="keyword-snowball-flow", log_prints=True)
 def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
     """Extract keywords from top-selling products and add to queue.
@@ -317,6 +433,14 @@ def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
     log.info("=" * 60)
     log.info("KEYWORD SNOWBALL — Extracting keywords from top sellers + newest")
     log.info("=" * 60)
+
+    # Step 0: Measure quality of current snowball
+    quality = measure_snowball_quality()
+
+    if quality["health"] == "STALE":
+        log.info("⚠️  Snowball STALE — resetting and starting fresh from enriched products")
+        removed = reset_snowball()
+        # After reset, continue with fresh extraction from current enriched base
 
     total_added = 0
     tier_results = {}
@@ -350,6 +474,8 @@ def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
 
     log.info(f"\n{'=' * 60}")
     log.info(f"SNOWBALL COMPLETE — {total_added} new keywords added to queue")
+    log.info(f"  Health: {quality['health']} | Quality: {quality['quality_pct']}% good | "
+             f"Barren: {quality['barren_pct']}%")
     for tier, res in tier_results.items():
         log.info(f"  Tier {tier} ({res['bsr_range']}): "
                  f"{res['candidates']} candidates → {res['new']} new → {res['added']} queued")
@@ -358,4 +484,5 @@ def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
     return {
         "total_added": total_added,
         "tiers": tier_results,
+        "quality": quality,
     }
