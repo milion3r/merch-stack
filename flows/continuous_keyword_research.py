@@ -74,6 +74,15 @@ def main():
                 f"quota={monthly_rem}"
             )
 
+            # Phase 3: Snowball — extract keywords from top sellers
+            try:
+                from scrapers.keyword_snowball_flow import keyword_snowball_flow
+                log.info("Phase 3: Snowball keyword extraction")
+                snow = keyword_snowball_flow()
+                log.info(f"Snowball: {snow.get('total_added', 0)} new keywords queued")
+            except Exception as e:
+                log.warning(f"Snowball failed (non-critical): {e}")
+
             if monthly_rem is not None and monthly_rem < MIN_QUOTA_TO_CONTINUE:
                 log.info(f"QUOTA LOW: {monthly_rem}. Stopping.")
                 break
