@@ -124,8 +124,11 @@ def keyword_bs_check_flow() -> dict:
     }
 
 
-def parse_all_results(content: dict) -> list[dict]:
+def parse_all_results(content) -> list[dict]:
     """Parse ALL result types from search response (organic + paid + amazons_choices)."""
+    if not content or not isinstance(content, dict):
+        return []
+
     products = []
     result_groups = content.get("results", {})
 
@@ -150,7 +153,7 @@ def parse_all_results(content: dict) -> list[dict]:
     return products
 
 
-@task(name="search_keyword_sort", retries=1, retry_delay_seconds=10)
+@task(name="search_keyword_sort", retries=1, retry_delay_seconds=10, cache_policy=None)
 def search_keyword_sort(client: OxylabsClient, keyword: str,
                         sort_by: str, page: int) -> dict:
     """Run one Oxylabs search request and save results."""
@@ -176,6 +179,11 @@ def search_keyword_sort(client: OxylabsClient, keyword: str,
 
     results = data.get("results", [{}])
     content = results[0].get("content", {}) if results else {}
+
+    # Guard: Oxylabs sometimes returns content as string instead of dict
+    if not isinstance(content, dict):
+        logger.warning(f"  content is {type(content).__name__}, not dict — skipping parse")
+        content = {}
 
     # Parse products
     products = parse_all_results(content)

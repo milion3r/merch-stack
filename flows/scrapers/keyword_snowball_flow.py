@@ -36,7 +36,7 @@ STOP_WORDS = {
 }
 
 # Min/max word count for extracted keyword phrases
-MIN_WORDS = 2
+MIN_WORDS = 3
 MAX_WORDS = 5
 
 # BSR tiers for prioritization
@@ -65,7 +65,11 @@ def _clean_title(title: str) -> str:
 
 
 def _extract_phrases(title: str) -> list[str]:
-    """Extract meaningful 2-5 word phrases from a product title."""
+    """Extract meaningful 3-5 word phrases from a product title.
+    
+    Strategy: prefer longer, more specific phrases over short fragments.
+    Only generates the LONGEST meaningful phrase from each position.
+    """
     cleaned = _clean_title(title)
     if not cleaned:
         return []
@@ -74,19 +78,56 @@ def _extract_phrases(title: str) -> list[str]:
     # Filter stop words
     meaningful = [w for w in words if w not in STOP_WORDS and len(w) > 1]
 
+    if len(meaningful) < 3:
+        return []
+
     phrases = []
-    # Generate n-grams from MIN_WORDS to MAX_WORDS
-    for n in range(MIN_WORDS, min(MAX_WORDS + 1, len(meaningful) + 1)):
+
+    # Generate only 3-5 word phrases, prefer longest
+    for n in range(max(3, MIN_WORDS), min(MAX_WORDS + 1, len(meaningful) + 1)):
         for i in range(len(meaningful) - n + 1):
             phrase = " ".join(meaningful[i:i + n])
-            if len(phrase) >= 8:  # at least 8 chars total
+            if len(phrase) >= 10:  # at least 10 chars
                 phrases.append(phrase)
 
-    # Also use full cleaned title if it's reasonable length
+    # Full cleaned title if reasonable
     if 3 <= len(meaningful) <= 6:
         phrases.append(" ".join(meaningful))
 
     return list(set(phrases))
+
+
+def _dedup_similar(candidates: list[dict]) -> list[dict]:
+    """Remove shorter phrases that are substrings of longer, better-scoring ones.
+    
+    If 'st patricks day shamrock' exists, remove 'st patricks day', 'patricks day', etc.
+    Keep the longest/most specific version.
+    """
+    if not candidates:
+        return []
+
+    # Sort by keyword length descending (longest first), then by count desc
+    sorted_cands = sorted(candidates, key=lambda c: (-len(c["keyword"]), -c["count"]))
+    
+    kept = []
+    kept_phrases = set()
+    
+    for c in sorted_cands:
+        phrase = c["keyword"]
+        # Check if this phrase is a substring of any already-kept phrase
+        is_substring = False
+        for kept_phrase in kept_phrases:
+            if phrase in kept_phrase:
+                is_substring = True
+                break
+        
+        if not is_substring:
+            kept.append(c)
+            kept_phrases.add(phrase)
+    
+    # Re-sort by count desc, avg_bsr asc (original priority)
+    kept.sort(key=lambda c: (-c["count"], c["avg_bsr"]))
+    return kept
 
 
 @task(name="extract_snowball_keywords")
@@ -159,9 +200,13 @@ def filter_new_keywords(candidates: list[dict]) -> list[dict]:
     existing = existing_queue | existing_scraped
     new_candidates = [c for c in candidates if c["keyword"].lower() not in existing]
 
+    # Dedup similar phrases (remove substrings of longer phrases)
+    deduped = _dedup_similar(new_candidates)
+
     log.info(f"Filtered: {len(candidates)} candidates → {len(new_candidates)} new "
-             f"(removed {len(candidates) - len(new_candidates)} existing)")
-    return new_candidates
+             f"→ {len(deduped)} after dedup "
+             f"(removed {len(candidates) - len(deduped)} total)")
+    return deduped
 
 
 @task(name="enqueue_snowball_keywords")
