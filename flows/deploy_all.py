@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, "/opt/prefect/flows")
 
 from prefect import flow
-from scrapers.workflow_settings import get_setting_int, init_settings_table
+from scrapers.workflow_settings import init_settings_table
 
 WORK_POOL = "default-pool"
 FLOWS_DIR = "/opt/prefect/flows/"
@@ -20,14 +20,12 @@ FLOWS_DIR = "/opt/prefect/flows/"
 def deploy():
     init_settings_table()
 
-    keyword_pause = get_setting_int("keyword_pause_seconds", 120)
-    enrichment_pause = get_setting_int("enrichment_pause_seconds", 180)
-
-    print(f"Deploying with intervals: keyword={keyword_pause}s, enrichment={enrichment_pause}s")
+    print("Deploying with cron schedules")
     print(f"Work pool: {WORK_POOL}")
     print("Deployments will be PAUSED — activate manually.\n")
 
-    # Keyword pipeline
+    # Keyword pipeline — cron every 4 hours (cycle takes 1-3h with 800+ keywords)
+    # concurrency_limit=1 prevents overlapping runs
     kw_flow = flow.from_source(
         source=FLOWS_DIR,
         entrypoint="scrapers/keyword_pipeline_flow.py:keyword_pipeline_flow",
@@ -35,15 +33,16 @@ def deploy():
     kw_flow.deploy(
         name="keyword-pipeline",
         work_pool_name=WORK_POOL,
-        interval=keyword_pause,
+        cron="0 */4 * * *",
         tags=["keyword", "pipeline"],
         paused=True,
+        concurrency_limit=1,
         parameters={},
         ignore_warnings=True,
     )
-    print("✅ Deployed: keyword-pipeline (PAUSED)")
+    print("✅ Deployed: keyword-pipeline (PAUSED, cron every 4h, concurrency=1)")
 
-    # MD enrichment
+    # MD enrichment — cron every 3 hours
     md_flow = flow.from_source(
         source=FLOWS_DIR,
         entrypoint="scrapers/md_enrichment_flow.py:md_enrichment_flow",
@@ -51,13 +50,14 @@ def deploy():
     md_flow.deploy(
         name="md-enrichment",
         work_pool_name=WORK_POOL,
-        interval=enrichment_pause,
+        cron="30 */3 * * *",
         tags=["enrichment", "md"],
         paused=True,
+        concurrency_limit=1,
         parameters={},
         ignore_warnings=True,
     )
-    print("✅ Deployed: md-enrichment (PAUSED)")
+    print("✅ Deployed: md-enrichment (PAUSED, cron every 3h, concurrency=1)")
 
     print("\nActivate via Prefect UI or CLI:")
     print("  prefect deployment resume 'keyword-pipeline/keyword-pipeline'")
