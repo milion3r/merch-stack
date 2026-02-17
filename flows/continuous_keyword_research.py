@@ -20,7 +20,6 @@ logging.basicConfig(
 log = logging.getLogger("keyword_research_runner")
 
 PAUSE_BETWEEN_RUNS = 120  # 2 min between cycles (was 600)
-MIN_QUOTA_TO_CONTINUE = 500
 
 shutdown_requested = False
 
@@ -83,9 +82,15 @@ def main():
             except Exception as e:
                 log.warning(f"Snowball failed (non-critical): {e}")
 
-            if monthly_rem is not None and monthly_rem < MIN_QUOTA_TO_CONTINUE:
-                log.info(f"QUOTA LOW: {monthly_rem}. Stopping.")
-                break
+            if monthly_rem is not None:
+                try:
+                    from scrapers.workflow_settings import get_setting_int
+                    min_quota = get_setting_int("min_quota_to_continue", 500)
+                except Exception:
+                    min_quota = 500
+                if monthly_rem < min_quota:
+                    log.info(f"QUOTA LOW: {monthly_rem} < {min_quota}. Stopping.")
+                    break
 
         except KeyboardInterrupt:
             log.info("Interrupted.")

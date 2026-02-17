@@ -61,6 +61,7 @@ def init_settings_table():
             ("price_min", "13.39", "Amazon search price filter minimum", "keyword"),
             ("price_max", "23.00", "Amazon search price filter maximum", "keyword"),
             ("bestseller_pages", "3", "Number of bestseller pages to scrape per keyword", "keyword"),
+            ("auto_approve_threshold", "1000", "Auto-approve keywords with fewer results than this", "keyword"),
 
             # Snowball
             ("snowball_min_words", "3", "Minimum words in snowball phrases", "snowball"),

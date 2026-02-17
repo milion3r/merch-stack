@@ -26,11 +26,7 @@ from scrapers.keyword_research_db import (
     get_next_keywords_to_process,
     update_workflow_progress,
 )
-
-PRICE_MIN = 13.39
-PRICE_MAX = 23.00
-
-AUTO_APPROVE_THRESHOLD = 1000  # < 1000 results = auto-approve, >= 1000 = pending
+from scrapers.workflow_settings import get_setting_float, get_setting_int
 
 # Sort values for Oxylabs amazon_search
 SORT_BESTSELLERS = "bestsellers"
@@ -53,26 +49,30 @@ def bs_check_keyword(client: OxylabsClient, keyword: str) -> dict:
     logger = get_run_logger()
     logger.info(f"BS-check: '{keyword[:60]}'")
 
+    price_min = get_setting_float("price_min", 13.39)
+    price_max = get_setting_float("price_max", 23.00)
+    auto_approve_threshold = get_setting_int("auto_approve_threshold", 1000)
+
     data = client.search_products(
         query=keyword,
         pages=1,
         start_page=3,
         sort_by=SORT_BESTSELLERS,
         seller=AMAZON_SELLER_ID,
-        price_min=PRICE_MIN,
-        price_max=PRICE_MAX,
+        price_min=price_min,
+        price_max=price_max,
     )
 
     results = data.get("results", [{}])
     content = results[0].get("content", {}) if results else {}
     total_results = content.get("total_results_count", 0) or 0
 
-    if total_results < AUTO_APPROVE_THRESHOLD:
+    if total_results < auto_approve_threshold:
         status = "auto_approved"
-        logger.info(f"  → {total_results} results < {AUTO_APPROVE_THRESHOLD} → AUTO-APPROVED ✅")
+        logger.info(f"  → {total_results} results < {auto_approve_threshold} → AUTO-APPROVED ✅")
     else:
         status = "pending"
-        logger.info(f"  → {total_results} results ≥ {AUTO_APPROVE_THRESHOLD} → PENDING (needs approval) ⏳")
+        logger.info(f"  → {total_results} results ≥ {auto_approve_threshold} → PENDING (needs approval) ⏳")
 
     update_keyword_status(keyword, status, total_results)
 
@@ -155,7 +155,8 @@ def parse_all_results(content) -> list[dict]:
 
 @task(name="search_keyword_sort", retries=1, retry_delay_seconds=10, cache_policy=None)
 def search_keyword_sort(client: OxylabsClient, keyword: str,
-                        sort_by: str, page: int) -> dict:
+                        sort_by: str, page: int,
+                        price_min: float = 13.39, price_max: float = 23.00) -> dict:
     """Run one Oxylabs search request and save results."""
     logger = get_run_logger()
 
@@ -173,8 +174,8 @@ def search_keyword_sort(client: OxylabsClient, keyword: str,
         start_page=page,
         sort_by=sort_by,
         seller=AMAZON_SELLER_ID,
-        price_min=PRICE_MIN,
-        price_max=PRICE_MAX,
+        price_min=price_min,
+        price_max=price_max,
     )
 
     results = data.get("results", [{}])
@@ -246,7 +247,11 @@ def keyword_research_flow(keywords: Optional[list[str]] = None) -> dict:
             logger.info(f"No queued keywords, using {len(keywords)} default keywords")
 
     logger.info(f"Keyword Research Flow starting with {len(keywords)} keywords")
-    logger.info(f"Price filter: ${PRICE_MIN}-${PRICE_MAX}, Seller: Amazon")
+
+    price_min = get_setting_float("price_min", 13.39)
+    price_max = get_setting_float("price_max", 23.00)
+    bestseller_pages = get_setting_int("bestseller_pages", 3)
+    logger.info(f"Price filter: ${price_min}-${price_max}, Seller: Amazon, BS pages: {bestseller_pages}")
 
     # Init DB tables
     init_keyword_research_tables()
@@ -276,9 +281,10 @@ def keyword_research_flow(keywords: Optional[list[str]] = None) -> dict:
         keyword_result_types = {}
         bestseller_pages_scraped = 0
 
-        # --- Bestsellers pages 1, 2, 3 ---
-        for page in range(1, 4):
-            result = search_keyword_sort(client, keyword, SORT_BESTSELLERS, page)
+        # --- Bestsellers pages 1..N (from settings) ---
+        for page in range(1, bestseller_pages + 1):
+            result = search_keyword_sort(client, keyword, SORT_BESTSELLERS, page,
+                                         price_min=price_min, price_max=price_max)
             total_api_calls += 1
 
             # Always update from latest page
@@ -305,14 +311,16 @@ def keyword_research_flow(keywords: Optional[list[str]] = None) -> dict:
             all_results.append(result)
 
         # --- Featured page 1 ---
-        result = search_keyword_sort(client, keyword, SORT_FEATURED, 1)
+        result = search_keyword_sort(client, keyword, SORT_FEATURED, 1,
+                                     price_min=price_min, price_max=price_max)
         total_api_calls += 1
         for rtype, count in result.get("result_types", {}).items():
             keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count
         all_results.append(result)
 
         # --- Newest Arrivals page 1 ---
-        result = search_keyword_sort(client, keyword, SORT_NEWEST, 1)
+        result = search_keyword_sort(client, keyword, SORT_NEWEST, 1,
+                                     price_min=price_min, price_max=price_max)
         total_api_calls += 1
         for rtype, count in result.get("result_types", {}).items():
             keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count

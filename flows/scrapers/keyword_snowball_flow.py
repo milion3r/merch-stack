@@ -17,6 +17,7 @@ from collections import Counter
 from prefect import flow, task, get_run_logger
 
 from scrapers.keyword_research_db import get_conn, enqueue_keywords
+from scrapers.workflow_settings import get_setting_int
 
 logger = logging.getLogger(__name__)
 
@@ -40,16 +41,31 @@ STOP_WORDS = {
     "hoodie", "sweatshirt", "pullover",  # keep separate from t-shirt searches
 }
 
-# Min/max word count for extracted keyword phrases
+# Min/max word count for extracted keyword phrases (defaults, overridden by DB)
 MIN_WORDS = 3
 MAX_WORDS = 5
 
-# BSR tiers for prioritization
+# BSR tiers for prioritization (defaults, overridden by DB)
 BSR_TIERS = [
     ("A", 0, 100_000),
     ("B", 100_000, 500_000),
     ("C", 500_000, 800_000),
 ]
+
+
+def _get_snowball_config():
+    """Read snowball settings from DB, falling back to module defaults."""
+    min_w = get_setting_int("snowball_min_words", MIN_WORDS)
+    max_w = get_setting_int("snowball_max_words", MAX_WORDS)
+    tier_a = get_setting_int("snowball_tier_a_max_bsr", 100_000)
+    tier_b = get_setting_int("snowball_tier_b_max_bsr", 500_000)
+    tier_c = get_setting_int("snowball_tier_c_max_bsr", 800_000)
+    tiers = [
+        ("A", 0, tier_a),
+        ("B", tier_a, tier_b),
+        ("C", tier_b, tier_c),
+    ]
+    return min_w, max_w, tiers
 
 
 def _clean_title(title: str) -> str:
@@ -69,12 +85,16 @@ def _clean_title(title: str) -> str:
     return title
 
 
-def _extract_phrases(title: str) -> list[str]:
+def _extract_phrases(title: str, min_words: int = None, max_words: int = None) -> list[str]:
     """Extract meaningful 3-5 word phrases from a product title.
     
     Strategy: prefer longer, more specific phrases over short fragments.
     Only generates the LONGEST meaningful phrase from each position.
     """
+    if min_words is None:
+        min_words = MIN_WORDS
+    if max_words is None:
+        max_words = MAX_WORDS
     cleaned = _clean_title(title)
     if not cleaned:
         return []
@@ -89,7 +109,7 @@ def _extract_phrases(title: str) -> list[str]:
     phrases = []
 
     # Generate only 3-5 word phrases, prefer longest
-    for n in range(max(3, MIN_WORDS), min(MAX_WORDS + 1, len(meaningful) + 1)):
+    for n in range(max(3, min_words), min(max_words + 1, len(meaningful) + 1)):
         for i in range(len(meaningful) - n + 1):
             phrase = " ".join(meaningful[i:i + n])
             if len(phrase) >= 10:  # at least 10 chars
@@ -434,6 +454,10 @@ def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
     log.info("KEYWORD SNOWBALL — Extracting keywords from top sellers + newest")
     log.info("=" * 60)
 
+    # Read settings from DB
+    min_w, max_w, bsr_tiers = _get_snowball_config()
+    log.info(f"Snowball config: words={min_w}-{max_w}, tiers={[(t[0], t[1], t[2]) for t in bsr_tiers]}")
+
     # Step 0: Measure quality of current snowball
     quality = measure_snowball_quality()
 
@@ -446,7 +470,7 @@ def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
     tier_results = {}
 
     # BSR-based tiers
-    for tier_label, bsr_min, bsr_max in BSR_TIERS:
+    for tier_label, bsr_min, bsr_max in bsr_tiers:
         candidates = extract_snowball_keywords(bsr_min, bsr_max, tier_label)
         new_keywords = filter_new_keywords(candidates)
         added = enqueue_snowball_keywords(new_keywords, max_per_tier=max_per_tier)
