@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 STOP_WORDS = {
     "t-shirt", "tshirt", "t shirt", "shirt", "tee", "top", "tank",
     "men", "women", "boys", "girls", "kids", "adult", "unisex",
+    "mens", "womens", "children", "toddler", "infant", "baby",
     "small", "medium", "large", "xl", "xxl", "xxxl",
     "black", "white", "blue", "red", "green", "pink", "gray", "grey",
     "navy", "yellow", "orange", "purple",
@@ -33,6 +34,10 @@ STOP_WORDS = {
     "not", "but", "all", "can", "had", "her", "his", "one", "our",
     "out", "you", "your", "who", "its",
     "amazon", "prime", "brand", "new",
+    # Non-apparel product types to filter out
+    "case", "iphone", "phone", "samsung", "galaxy", "pixel",
+    "mug", "cup", "sticker", "decal", "poster", "canvas",
+    "hoodie", "sweatshirt", "pullover",  # keep separate from t-shirt searches
 }
 
 # Min/max word count for extracted keyword phrases
@@ -209,6 +214,56 @@ def filter_new_keywords(candidates: list[dict]) -> list[dict]:
     return deduped
 
 
+@task(name="extract_newest_keywords")
+def extract_newest_keywords() -> list[dict]:
+    """Extract keyword phrases from titles of newest/freshest products.
+    
+    These products may not have BSR yet but indicate emerging niches.
+    Source: keyword_research_products WHERE sort_type='newest'.
+    """
+    log = get_run_logger()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT ON (asin) asin, title
+                FROM keyword_research_products
+                WHERE sort_type = 'newest'
+                  AND title IS NOT NULL
+                ORDER BY asin, scraped_at DESC
+            """)
+            products = cur.fetchall()
+
+    log.info(f"Tier N (newest products): {len(products)} products")
+
+    phrase_counter = Counter()
+    phrase_sources = {}
+
+    for asin, title in products:
+        phrases = _extract_phrases(title)
+        for phrase in phrases:
+            phrase_counter[phrase] += 1
+            if phrase not in phrase_sources:
+                phrase_sources[phrase] = []
+            phrase_sources[phrase].append(asin)
+
+    # Newest = unproven, require 3+ products to validate demand
+    candidates = [
+        {
+            "keyword": phrase,
+            "count": count,
+            "tier": "N",
+            "avg_bsr": 0,
+            "source_asins": len(phrase_sources[phrase]),
+        }
+        for phrase, count in phrase_counter.most_common()
+        if count >= 3
+    ]
+
+    log.info(f"  Extracted {len(candidates)} candidate phrases (min_count=3)")
+    return candidates
+
+
 @task(name="enqueue_snowball_keywords")
 def enqueue_snowball_keywords(candidates: list[dict], max_per_tier: int = 50) -> int:
     """Add snowball keywords to queue with source tracking."""
@@ -252,27 +307,24 @@ def enqueue_snowball_keywords(candidates: list[dict], max_per_tier: int = 50) ->
 def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
     """Extract keywords from top-selling products and add to queue.
 
-    Processes BSR tiers from best to worst:
+    Processes BSR tiers from best to worst, plus newest products:
       A: <100k (proven sellers) → up to max_per_tier keywords
       B: 100k-500k (good sellers) → up to max_per_tier keywords
       C: 500k-800k (mid range) → up to max_per_tier keywords
+      N: newest products (emerging niches) → up to max_per_tier keywords
     """
     log = get_run_logger()
     log.info("=" * 60)
-    log.info("KEYWORD SNOWBALL — Extracting keywords from top sellers")
+    log.info("KEYWORD SNOWBALL — Extracting keywords from top sellers + newest")
     log.info("=" * 60)
 
     total_added = 0
     tier_results = {}
 
+    # BSR-based tiers
     for tier_label, bsr_min, bsr_max in BSR_TIERS:
-        # Extract phrases from product titles in this BSR tier
         candidates = extract_snowball_keywords(bsr_min, bsr_max, tier_label)
-
-        # Filter out already-known keywords
         new_keywords = filter_new_keywords(candidates)
-
-        # Enqueue the best ones
         added = enqueue_snowball_keywords(new_keywords, max_per_tier=max_per_tier)
         total_added += added
 
@@ -282,6 +334,19 @@ def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
             "added": added,
             "bsr_range": f"{bsr_min:,}-{bsr_max:,}",
         }
+
+    # Newest products tier
+    newest_candidates = extract_newest_keywords()
+    newest_new = filter_new_keywords(newest_candidates)
+    newest_added = enqueue_snowball_keywords(newest_new, max_per_tier=max_per_tier)
+    total_added += newest_added
+
+    tier_results["N"] = {
+        "candidates": len(newest_candidates),
+        "new": len(newest_new),
+        "added": newest_added,
+        "bsr_range": "newest",
+    }
 
     log.info(f"\n{'=' * 60}")
     log.info(f"SNOWBALL COMPLETE — {total_added} new keywords added to queue")
