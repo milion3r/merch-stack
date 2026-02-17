@@ -20,6 +20,7 @@ from typing import Optional
 
 from prefect import flow, task, get_run_logger
 
+from scrapers.workflow_settings import get_setting_int, get_setting_bool, get_setting, init_settings_table
 from scrapers.merchdominator_client import MerchDominatorClient
 from scrapers.oxylabs_client import OxylabsClient
 from scrapers.md_enrichment_db import (
@@ -33,6 +34,7 @@ from scrapers.md_enrichment_db import (
     get_conn,
 )
 
+# Defaults — overridden by DB settings at flow start
 BSR_SKIP_THRESHOLD = 1_200_000
 BSR_SKIP_CONSECUTIVE = 3
 STALE_DAYS = 4
@@ -165,6 +167,38 @@ def enrich_single_product(
     return enriched
 
 
+def _queue_title_as_keyword(title: str, asin: str, logger):
+    """Queue a product title as a new keyword for research (if BSR is good)."""
+    if not title:
+        return
+    import re
+    # Remove common noise patterns
+    clean = re.sub(r'\b(t-?shirt|tee|tshirt|shirt)\b', '', title, flags=re.IGNORECASE)
+    clean = re.sub(r'[^a-zA-Z0-9\s]', ' ', clean)
+    words = clean.lower().split()
+    # Take 3-5 meaningful words
+    stop = {'for', 'the', 'and', 'with', 'men', 'women', 'boys', 'girls', 'kids', 'a', 'an', 'of', 'in', 'on', 'to', 'is', 'it'}
+    meaningful = [w for w in words if len(w) > 2 and w not in stop][:5]
+    if len(meaningful) < 3:
+        return
+    phrase = ' '.join(meaningful)
+
+    try:
+        from scrapers.md_enrichment_db import get_conn
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO keyword_queue (keyword, status)
+                    VALUES (%s, 'auto_approved')
+                    ON CONFLICT (keyword) DO NOTHING
+                """, (phrase,))
+                if cur.rowcount > 0:
+                    logger.info(f"    🎯 Auto-research queued: '{phrase}' (from {asin})")
+                conn.commit()
+    except Exception as e:
+        logger.warning(f"    Auto-research queue failed: {e}")
+
+
 def _is_stale(newest_date: str) -> bool:
     """Check if MD data is stale (> STALE_DAYS old)."""
     if not newest_date:
@@ -190,6 +224,21 @@ def md_enrichment_flow() -> dict:
     logger.info("MD Enrichment Flow starting (batch optimized v2)")
 
     init_enrichment_tables()
+
+    # Load dynamic settings from DB
+    init_settings_table()
+    BSR_SKIP_THRESHOLD = get_setting_int("bsr_skip_threshold", 1_200_000)
+    BSR_SKIP_CONSECUTIVE = get_setting_int("bsr_skip_consecutive", 3)
+    STALE_DAYS = get_setting_int("stale_days", 4)
+    MD_BATCH_CONCURRENCY = get_setting_int("md_batch_concurrency", 10)
+    process_mode = get_setting("process_mode", "skip_high_bsr")
+    auto_research_enabled = get_setting_bool("auto_research_enabled", True)
+    auto_research_bsr = get_setting_int("auto_research_bsr_threshold", 500_000)
+
+    logger.info(
+        f"Settings: BSR_SKIP={BSR_SKIP_THRESHOLD:,}, CONSECUTIVE={BSR_SKIP_CONSECUTIVE}, "
+        f"STALE={STALE_DAYS}d, MODE={process_mode}, AUTO_RESEARCH={'ON' if auto_research_enabled else 'OFF'} (<{auto_research_bsr:,})"
+    )
 
     md_client = MerchDominatorClient()
     ox_client = OxylabsClient()
@@ -292,7 +341,7 @@ def md_enrichment_flow() -> dict:
             effective_bsr = result.pop("_effective_bsr", None)
 
             # Check BSR skip logic
-            if effective_bsr and effective_bsr > BSR_SKIP_THRESHOLD:
+            if process_mode == "skip_high_bsr" and effective_bsr and effective_bsr > BSR_SKIP_THRESHOLD:
                 consecutive_high_bsr += 1
                 logger.info(
                     f"    BSR {effective_bsr:,} > {BSR_SKIP_THRESHOLD:,} "
@@ -306,6 +355,10 @@ def md_enrichment_flow() -> dict:
                     continue
             else:
                 consecutive_high_bsr = 0
+
+            # Auto-research: queue title as keyword for low-BSR products
+            if auto_research_enabled and effective_bsr and effective_bsr < auto_research_bsr:
+                _queue_title_as_keyword(result.get("title"), result.get("asin"), logger)
 
             # Collect for batch save
             enrichment_batch.append((result, asin, keyword))

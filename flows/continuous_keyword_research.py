@@ -100,9 +100,13 @@ def main():
             log.info("Shutdown requested, exiting after completed cycle.")
             break
 
-        log.info(f"Sleeping {PAUSE_BETWEEN_RUNS}s until next cycle...")
-        # Sleep in small chunks so we can respond to SIGTERM quickly
-        for _ in range(PAUSE_BETWEEN_RUNS):
+        try:
+            from scrapers.workflow_settings import get_setting_int
+            pause = get_setting_int("keyword_pause_seconds", PAUSE_BETWEEN_RUNS)
+        except Exception:
+            pause = PAUSE_BETWEEN_RUNS
+        log.info(f"Sleeping {pause}s until next cycle...")
+        for _ in range(pause):
             if shutdown_requested:
                 break
             time.sleep(1)
