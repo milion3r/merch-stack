@@ -14,6 +14,7 @@ from prefect import flow
 from scrapers.workflow_settings import init_settings_table
 
 WORK_POOL = "default-pool"
+WATCHDOG_POOL = "watchdog-pool"
 FLOWS_DIR = "/opt/prefect/flows/"
 
 
@@ -22,7 +23,7 @@ def deploy():
 
     print("Deploying with cron schedules")
     print(f"Work pool: {WORK_POOL}")
-    print("Deployments will be PAUSED — activate manually.\n")
+    print("Deployments will be ACTIVE after deploy.\n")
 
     # Keyword pipeline — cron every 4 hours (cycle takes 1-3h with 800+ keywords)
     # concurrency_limit=1 prevents overlapping runs
@@ -35,12 +36,12 @@ def deploy():
         work_pool_name=WORK_POOL,
         cron="0 */4 * * *",
         tags=["keyword", "pipeline"],
-        paused=True,
+        paused=False,
         concurrency_limit=1,
         parameters={},
         ignore_warnings=True,
     )
-    print("✅ Deployed: keyword-pipeline (PAUSED, cron every 4h, concurrency=1)")
+    print("✅ Deployed: keyword-pipeline (ACTIVE, cron every 4h, concurrency=1)")
 
     # MD enrichment — cron every 15 min (exits fast if no BKW to process)
     # Also auto-triggered by keyword-pipeline after saving new products
@@ -53,16 +54,53 @@ def deploy():
         work_pool_name=WORK_POOL,
         cron="*/15 * * * *",
         tags=["enrichment", "md"],
-        paused=True,
+        paused=False,
         concurrency_limit=1,
         parameters={},
         ignore_warnings=True,
     )
-    print("✅ Deployed: md-enrichment (PAUSED, cron/15min + event trigger, concurrency=1)")
+    print("✅ Deployed: md-enrichment (ACTIVE, cron/15min + event trigger, concurrency=1)")
+
+    # Niche competition analyzer — cron every 6 hours
+    # AI-powered: Marvin extracts keywords, classifies competition, detects merch
+    niche_flow = flow.from_source(
+        source=FLOWS_DIR,
+        entrypoint="scrapers/niche_competition_flow.py:niche_competition_flow",
+    )
+    niche_flow.deploy(
+        name="niche-competition",
+        work_pool_name=WORK_POOL,
+        cron="*/10 * * * *",
+        tags=["niche", "competition", "ai"],
+        paused=False,
+        concurrency_limit=3,
+        parameters={"batch_size": 8, "search_pages": 3},
+        ignore_warnings=True,
+    )
+    print("✅ Deployed: niche-competition (ACTIVE, cron every 10min, concurrency=3, batch=8)")
+
+    # Zombie watchdog — cron every 5 minutes on dedicated pool
+    # Dedicated pool prevents zombie starvation (zombies can't block watchdog)
+    wd_flow = flow.from_source(
+        source=FLOWS_DIR,
+        entrypoint="scrapers/zombie_watchdog_flow.py:zombie_watchdog_flow",
+    )
+    wd_flow.deploy(
+        name="zombie-watchdog",
+        work_pool_name=WATCHDOG_POOL,
+        cron="*/5 * * * *",
+        tags=["watchdog", "system"],
+        paused=False,
+        concurrency_limit=1,
+        parameters={},
+        ignore_warnings=True,
+    )
+    print(f"✅ Deployed: zombie-watchdog (ACTIVE, cron/5min, pool={WATCHDOG_POOL}, concurrency=1)")
 
     print("\nActivate via Prefect UI or CLI:")
     print("  prefect deployment resume 'keyword-pipeline/keyword-pipeline'")
     print("  prefect deployment resume 'md-enrichment-flow/md-enrichment'")
+    print("  prefect deployment resume 'niche-competition-analyzer/niche-competition'")
 
 
 if __name__ == "__main__":
