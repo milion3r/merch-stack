@@ -397,6 +397,57 @@ services:
     networks:
       - aistack-network
 
+  cloud-runner:
+    build:
+      context: ./worker
+      args:
+        PREFECT_VERSION: ${PREFECT_VERSION}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_EXTRA_INDEX_URL: ${PIP_EXTRA_INDEX_URL:-}
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+    environment:
+      # Prefect Cloud (NOT local Prefect)
+      PREFECT_API_KEY: ${PREFECT_CLOUD_API_KEY:-pnu_xhS0AM5h4VSLnedvuuHnSZzRzZCXJh1hkARa}
+      PREFECT_API_URL: ${PREFECT_CLOUD_API_URL:-https://api.prefect.cloud/api/accounts/21f0d5f0-133a-48b2-b34a-49ff77966767/workspaces/ad05a2b8-c606-413c-a867-260651c4490f}
+      PREFECT_LOGGING_LEVEL: ${PREFECT_LOGGING_LEVEL:-INFO}
+      # CockroachDB Cloud (NOT local postgres)
+      TSHIRT_DB_HOST: muted-owl-12761.jxf.cockroachlabs.cloud
+      TSHIRT_DB_PORT: 26257
+      TSHIRT_DB_NAME: defaultdb
+      TSHIRT_DB_USER: prefect
+      TSHIRT_DB_PASSWORD: ${COCKROACHDB_PASSWORD:-w_Pe0Bz_KHI7eF4GXasZ4g}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /root/.postgresql/root.crt
+      # Dedicated API keys for cloud runner (separate from local stack)
+      RAPIDAPI_KEYS: a33bff97f8msh3cb0a5e22c2f14dp157685jsnc56d07a28527,2d5aae405emsh9775de0955f8a50p1654dajsn1d1138139249,eda3c9e532msh54fff44192dc36cp1610ccjsnd32686ce0943,e40a23e3b2mshfe8961a5b2201e5p101587jsn32f40a94cdcd
+      RAPIDAPI_KEYS_DEV: ""
+      RAPIDAPI_HOST: ${RAPIDAPI_HOST:-amazon-data-scraper-api3.p.rapidapi.com}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      PYTHONPATH: /opt/prefect/flows
+      PYTHONDONTWRITEBYTECODE: "1"
+      MALLOC_TRIM_THRESHOLD_: "65536"
+      # Cloud runner processes keywords Z→A (local goes A→Z) to avoid overlap
+      ENRICHMENT_KEYWORD_ORDER: reverse
+      RUNNER_ID: cloud-cockroachdb
+    command: ["python", "/opt/prefect/flows/cloud_runner_docker.py"]
+    volumes:
+      - ./flows:/opt/prefect/flows
+      - ./data:/opt/prefect/data
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "cloud_runner_docker"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - aistack-network
+
   hasura:
     image: hasura/graphql-engine:${HASURA_VERSION}
     restart: unless-stopped

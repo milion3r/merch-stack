@@ -114,6 +114,88 @@ DEFAULT_KEYWORDS = [
     "gym motivation shirt",
 ]
 
+# Amazon Clothing, Shoes & Jewelry department node — forces apparel results
+AMAZON_CLOTHING_CATEGORY = "7141123011"
+
+# Non-apparel product terms — keywords containing these are NOT t-shirt niches
+_NON_APPAREL_BLOCKLIST = [
+    "decorations", "decor", "stickers", "labels", "postcards", "poster",
+    "mug", "mugs", "cup", "cups", "tumbler", "candle", "ornament",
+    "figurine", "banner", "tablecloth", "napkin", "coaster", "magnet",
+    "keychain", "earring", "necklace", "bracelet", "rug", "carpet",
+    "curtain", "towel", "blanket", "pillow case", "pillowcase",
+    "phone case", "popsocket", "tote bag", "shower curtain",
+    "wall art", "canvas", "tapestry", "bedding", "comforter",
+    "sleeper gown", "bodysuit", "diaper", "bib",
+]
+
+# Terms that confirm a keyword is t-shirt related
+_TSHIRT_TERMS = ["shirt", "tshirt", "t-shirt", " tee ", " tee", "tee ", "apparel"]
+
+
+def _is_tshirt_keyword(keyword: str) -> bool:
+    """Return True if keyword is likely a t-shirt/apparel niche (not decorations/mugs/etc)."""
+    kw = keyword.lower()
+    # If it explicitly mentions a non-apparel product type, reject it
+    for blocked in _NON_APPAREL_BLOCKLIST:
+        if blocked in kw:
+            return False
+    return True
+
+
+def _ensure_tshirt_query(keyword: str) -> str:
+    """Append 't shirt' to query if it doesn't already contain a shirt-related term.
+
+    This ensures Amazon returns apparel results, not decorations or mugs.
+    """
+    kw = keyword.lower()
+    for term in _TSHIRT_TERMS:
+        if term in kw:
+            return keyword
+    return f"{keyword} t shirt"
+
+
+def get_unsearched_keywords_from_db(max_keywords: int = 20, reverse: bool = False) -> list[str]:
+    """Get t-shirt keywords from keyword_research_stats that haven't been niche-searched yet.
+
+    Filters out non-apparel keywords (decorations, mugs, stickers etc).
+    Uses reverse order for cloud runner to avoid overlap with local.
+    """
+    from .config import DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
+    import psycopg2
+    direction = "DESC" if reverse else "ASC"
+    # Fetch more candidates than needed — we filter in Python for flexibility
+    fetch_limit = max_keywords * 5
+    try:
+        conn = psycopg2.connect(
+            host=DB_HOST, port=DB_PORT, dbname=DB_NAME,
+            user=DB_USER, password=DB_PASSWORD,
+        )
+        cur = conn.cursor()
+        cur.execute(f"""
+            SELECT DISTINCT krs.keyword
+            FROM keyword_research_stats krs
+            WHERE NOT EXISTS (
+                SELECT 1 FROM keyword_products_enriched kpe
+                WHERE kpe.keyword = krs.keyword
+            )
+            ORDER BY krs.keyword {direction}
+            LIMIT %s
+        """, (fetch_limit,))
+        raw = [r[0] for r in cur.fetchall()]
+        conn.close()
+        # Filter: only t-shirt/apparel keywords
+        keywords = [kw for kw in raw if _is_tshirt_keyword(kw)][:max_keywords]
+        skipped = len(raw) - len([kw for kw in raw if _is_tshirt_keyword(kw)])
+        logger.info(
+            f"Found {len(keywords)} t-shirt keywords from DB "
+            f"(skipped {skipped} non-apparel, order={direction})"
+        )
+        return keywords
+    except Exception as e:
+        logger.warning(f"Failed to get unsearched keywords from DB: {e}")
+        return []
+
 
 def estimate_free_search_volume(total_results: int, scanned: int, recent_sales_hits: int) -> dict:
     """Estimate keyword demand without paid volume APIs (proxy model)."""
@@ -140,7 +222,7 @@ def estimate_free_search_volume(total_results: int, scanned: int, recent_sales_h
     }
 
 
-@task(name="search-and-enrich-keyword", retries=1, retry_delay_seconds=30, cache_policy=NO_CACHE)
+@task(name="search-and-enrich-keyword", retries=1, retry_delay_seconds=30, cache_policy=NO_CACHE, timeout_seconds=600)
 def search_and_enrich_keyword(
     client: OxylabsClient,
     keyword: str,
@@ -188,9 +270,13 @@ def search_and_enrich_keyword(
         return best_rank > bad_bsr_threshold
 
     # --- Step 0: Page 4 trick — real competition count ---
+    search_query = _ensure_tshirt_query(keyword)
     real_total_results = 0
     try:
-        comp = client.get_competition_count(keyword, domain=marketplace)
+        comp = client.get_competition_count(search_query, domain=marketplace)
+        if not isinstance(comp, dict):
+            log.warning(f"Competition response is {type(comp).__name__}, skipping")
+            comp = {}
         real_total_results = comp.get("total_results", 0)
         page_used = comp.get("page_used", 0)
 
@@ -224,13 +310,15 @@ def search_and_enrich_keyword(
         if early_exit:
             break
 
-        # Fetch one search page
+        # Fetch one search page (with t-shirt qualifier + clothing category)
+        search_query = _ensure_tshirt_query(keyword)
         try:
             result = client.search_products(
-                keyword,
+                search_query,
                 domain=marketplace,
                 pages=1,
                 start_page=page,
+                category_id=AMAZON_CLOTHING_CATEGORY,
             )
             pages_fetched += 1
         except Exception as e:
@@ -243,7 +331,12 @@ def search_and_enrich_keyword(
             # Fallback: use page 1 count if page 4 trick failed
             real_total_results = content.get("total_results_count", 0)
 
-        page_organic = content.get("results", {}).get("organic", [])
+        inner_results = content.get("results", {})
+        if isinstance(inner_results, dict):
+            page_organic = inner_results.get("organic", [])
+        else:
+            log.warning(f"  Page {page}: results is {type(inner_results).__name__}, expected dict — skipping")
+            page_organic = []
         candidates = []
         for item in page_organic:
             asin = item.get("asin")
@@ -457,7 +550,7 @@ def expand_keywords(
     return expanded
 
 
-@flow(name="oxylabs-niche-search", log_prints=True)
+@flow(name="oxylabs-niche-search", log_prints=True, timeout_seconds=3600)
 def niche_search_flow(
     keywords: Optional[list[str]] = None,
     marketplace: str = "com",
@@ -498,6 +591,7 @@ def niche_search_flow(
 
     # Step 1: Prepare keywords (queue-aware)
     kw_source = "explicit"
+    reverse_order = os.environ.get("ENRICHMENT_KEYWORD_ORDER", "asc").lower() == "reverse"
     if keywords:
         kw_list = keywords
     elif use_keyword_queue:
@@ -507,9 +601,18 @@ def niche_search_flow(
             kw_source = "keyword_queue"
             log.info(f"Loaded {len(kw_list)} keywords from queue file")
         else:
-            kw_list = DEFAULT_KEYWORDS
-            kw_source = "defaults"
-            log.info("Queue empty, using DEFAULT_KEYWORDS")
+            # Try unsearched keywords from DB before falling back to defaults
+            db_kws = get_unsearched_keywords_from_db(
+                max_keywords=max_queue_keywords, reverse=reverse_order
+            )
+            if db_kws:
+                kw_list = db_kws
+                kw_source = "db_unsearched"
+                log.info(f"Loaded {len(kw_list)} unsearched keywords from DB")
+            else:
+                kw_list = DEFAULT_KEYWORDS
+                kw_source = "defaults"
+                log.info("Queue empty + no unsearched DB keywords, using DEFAULT_KEYWORDS")
     else:
         kw_list = DEFAULT_KEYWORDS
         kw_source = "defaults"
@@ -522,6 +625,12 @@ def niche_search_flow(
             expand_source=expand_source,
             expand_suffixes=expand_suffixes,
         )
+
+    # Filter non-apparel keywords regardless of source
+    before = len(kw_list)
+    kw_list = [kw for kw in kw_list if _is_tshirt_keyword(kw)]
+    if before != len(kw_list):
+        log.info(f"Filtered {before - len(kw_list)} non-apparel keywords, {len(kw_list)} remaining")
 
     log.info(f"Processing {len(kw_list)} keywords on amazon.{marketplace}")
 

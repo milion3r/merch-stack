@@ -54,6 +54,51 @@
       "targets": [ { "expr": "up", "refId": "A" } ],
       "title": "Prometheus Targets UP",
       "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 26 },
+      "id": 10,
+      "title": "🛡️ Trademark & Niche Competition",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 27 },
+      "id": 11,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as \"v\" FROM trademark_cache WHERE is_safe = true;", "refId": "A", "format": "table" }],
+      "title": "✅ Safe Keywords",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 27 },
+      "id": 12,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as \"v\" FROM trademark_cache WHERE is_safe = false;", "refId": "A", "format": "table" }],
+      "title": "❌ Trademarked",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 27 },
+      "id": 13,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as \"v\" FROM niche_competition_analysis;", "refId": "A", "format": "table" }],
+      "title": "🔢 Niche Analyses",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Dashboard --" },
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 27 },
+      "id": 14,
+      "options": { "mode": "markdown", "content": "### [→ Trademark Dashboard](/d/trademark-checker-v1)\nTrademark Checker workflow & wyniki\n\n### [→ Queue Management](/d/queue-management-v1)\nKolejki, priorytety, focus tags" },
+      "title": "🔗 Dashboardy",
+      "type": "text"
     }
   ],
   "schemaVersion": 36,

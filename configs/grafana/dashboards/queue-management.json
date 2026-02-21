@@ -1,0 +1,496 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [
+    { "title": "Trademark Dashboard", "url": "/d/trademark-checker-v1", "type": "link", "icon": "bolt" }
+  ],
+  "liveNow": false,
+  "templating": {
+    "list": [
+      {
+        "name": "keyword_filter",
+        "label": "🔍 Keyword Filter",
+        "description": "Filter queues by keyword pattern (e.g. st. patrick, valentine, fishing)",
+        "type": "textbox",
+        "current": { "text": "", "value": "" },
+        "options": [{ "text": "", "value": "", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "focus_tag_filter",
+        "label": "🏷️ Focus Tag",
+        "description": "Filter by focus tag (e.g. st-patricks, valentines)",
+        "type": "textbox",
+        "current": { "text": "", "value": "" },
+        "options": [{ "text": "", "value": "", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "queue_status",
+        "label": "Queue Status",
+        "type": "custom",
+        "query": "all : All,queued : 📋 Queued,bs_check : 🔍 BS Check,auto_approved : ✅ Auto-Approved,approved : ⭐ Approved,pending : ⏳ Pending,rejected : ❌ Rejected",
+        "current": { "text": "All", "value": "all" },
+        "options": [
+          { "text": "All", "value": "all", "selected": true },
+          { "text": "📋 Queued", "value": "queued" },
+          { "text": "🔍 BS Check", "value": "bs_check" },
+          { "text": "✅ Auto-Approved", "value": "auto_approved" },
+          { "text": "⭐ Approved", "value": "approved" },
+          { "text": "⏳ Pending", "value": "pending" },
+          { "text": "❌ Rejected", "value": "rejected" }
+        ],
+        "hide": 0
+      },
+      {
+        "name": "min_priority",
+        "label": "Min Priority",
+        "type": "textbox",
+        "current": { "text": "-100", "value": "-100" },
+        "options": [{ "text": "-100", "value": "-100", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "max_priority",
+        "label": "Max Priority",
+        "type": "textbox",
+        "current": { "text": "100", "value": "100" },
+        "options": [{ "text": "100", "value": "100", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "min_total_results",
+        "label": "Min Total Results",
+        "type": "textbox",
+        "current": { "text": "0", "value": "0" },
+        "options": [{ "text": "0", "value": "0", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "max_total_results",
+        "label": "Max Total Results",
+        "type": "textbox",
+        "current": { "text": "999999", "value": "999999" },
+        "options": [{ "text": "999999", "value": "999999", "selected": true }],
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "📊 Queue Overview — Status",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "id": 1,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM keyword_queue;", "refId": "A", "format": "table" }],
+      "title": "🔢 Total Keywords",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "orange", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "id": 2,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM keyword_queue WHERE status IN ('queued','bs_check');", "refId": "A", "format": "table" }],
+      "title": "📋 Waiting",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "id": 3,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM keyword_queue WHERE status IN ('auto_approved','approved');", "refId": "A", "format": "table" }],
+      "title": "✅ Ready to Process",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "id": 4,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM keyword_queue WHERE status = 'rejected';", "refId": "A", "format": "table" }],
+      "title": "❌ Rejected",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "purple", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "id": 5,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM keyword_queue WHERE priority > 0;", "refId": "A", "format": "table" }],
+      "title": "⭐ High Priority",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "yellow", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "id": 6,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(DISTINCT focus_tag) as v FROM keyword_queue WHERE focus_tag IS NOT NULL AND focus_tag != '';", "refId": "A", "format": "table" }],
+      "title": "🏷️ Focus Tags",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" } }, "overrides": [
+        { "matcher": { "id": "byName", "options": "queued" }, "properties": [{ "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } }] },
+        { "matcher": { "id": "byName", "options": "auto_approved" }, "properties": [{ "id": "color", "value": { "fixedColor": "green", "mode": "fixed" } }] },
+        { "matcher": { "id": "byName", "options": "approved" }, "properties": [{ "id": "color", "value": { "fixedColor": "blue", "mode": "fixed" } }] },
+        { "matcher": { "id": "byName", "options": "rejected" }, "properties": [{ "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }] },
+        { "matcher": { "id": "byName", "options": "pending" }, "properties": [{ "id": "color", "value": { "fixedColor": "yellow", "mode": "fixed" } }] }
+      ] },
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 5 },
+      "id": 7,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": true }, "pieType": "donut", "tooltip": { "mode": "single" }, "legend": { "displayMode": "list", "placement": "right" } },
+      "targets": [{ "rawSql": "SELECT status as metric, count(*) as value FROM keyword_queue GROUP BY status ORDER BY count(*) DESC;", "refId": "A", "format": "table" }],
+      "title": "Queue Status Distribution",
+      "type": "piechart"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" } }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 5 },
+      "id": 8,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": true }, "pieType": "donut", "tooltip": { "mode": "single" }, "legend": { "displayMode": "list", "placement": "right" } },
+      "targets": [{ "rawSql": "SELECT COALESCE(focus_tag, '(no tag)') as metric, count(*) as value FROM keyword_queue WHERE status IN ('auto_approved','approved','queued','bs_check') GROUP BY focus_tag ORDER BY count(*) DESC LIMIT 15;", "refId": "A", "format": "table" }],
+      "title": "🏷️ Focus Tag Distribution (Active)",
+      "type": "piechart"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Dashboard --" },
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 5 },
+      "id": 9,
+      "options": {
+        "mode": "markdown",
+        "content": "## 🎯 Jak ustawić priorytet\n\nPodłącz się do kontenera i uruchom:\n```bash\ndocker exec -it prefect-stack-postgres-1 \\\n  psql -U postgres -d tshirt_db\n```\n\n### Ustaw focus na St. Patrick's Day:\n```sql\nUPDATE keyword_queue\nSET priority = 10, focus_tag = 'st-patricks'\nWHERE keyword ILIKE '%st. patrick%'\n   OR keyword ILIKE '%st patrick%'\n   OR keyword ILIKE '%shamrock%'\n   OR keyword ILIKE '%irish%'\n   OR keyword ILIKE '%leprechaun%'\n   OR keyword ILIKE '%clover%';\n```\n\n### Reset priorytetów:\n```sql\nUPDATE keyword_queue\nSET priority = 0, focus_tag = NULL;\n```\n\n### Priorytet:\n- **10+** = High (przetwarzane PIERWSZE)\n- **0** = Normal\n- **-10** = Low (przetwarzane OSTATNIE)"
+      },
+      "title": "📖 Instrukcja Priorytetów",
+      "type": "text"
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 11 },
+      "id": 101,
+      "title": "📋 Keyword Queue — Do Przetworzenia (Następne w kolejce)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": { "custom": { "filterable": true } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "status" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [{ "options": {
+              "queued": { "color": "orange", "text": "📋 queued" },
+              "bs_check": { "color": "yellow", "text": "🔍 bs_check" },
+              "auto_approved": { "color": "green", "text": "✅ auto_approved" },
+              "approved": { "color": "blue", "text": "⭐ approved" },
+              "pending": { "color": "yellow", "text": "⏳ pending" },
+              "rejected": { "color": "red", "text": "❌ rejected" }
+            }, "type": "value" }] }
+          ]},
+          { "matcher": { "id": "byName", "options": "priority" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "thresholds", "value": { "mode": "absolute", "steps": [
+              { "color": "blue", "value": null },
+              { "color": "yellow", "value": 1 },
+              { "color": "orange", "value": 5 },
+              { "color": "red", "value": 10 }
+            ]}}
+          ]},
+          { "matcher": { "id": "byName", "options": "focus_tag" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-background-solid" }
+          ]}
+        ]
+      },
+      "gridPos": { "h": 14, "w": 24, "x": 0, "y": 12 },
+      "id": 10,
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "priority", "desc": true }],
+        "cellHeight": "sm",
+        "footer": { "show": true, "countRows": true, "reducer": ["count"] }
+      },
+      "targets": [{
+        "rawSql": "SELECT id, keyword, status, total_results, COALESCE(priority, 0) as priority, focus_tag, checked_at, created_at FROM keyword_queue WHERE status NOT IN ('rejected') AND ('$queue_status' = 'all' OR status = '$queue_status') AND ('$keyword_filter' = '' OR keyword ILIKE '%$keyword_filter%') AND ('$focus_tag_filter' = '' OR focus_tag = '$focus_tag_filter') AND COALESCE(priority, 0) BETWEEN ${min_priority} AND ${max_priority} AND COALESCE(total_results, 0) BETWEEN ${min_total_results} AND ${max_total_results} ORDER BY COALESCE(priority, 0) DESC, CASE status WHEN 'approved' THEN 0 WHEN 'queued' THEN 1 WHEN 'bs_check' THEN 2 WHEN 'auto_approved' THEN 3 WHEN 'pending' THEN 4 END, created_at ASC LIMIT 500;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "Keyword Queue — Kolejka do przetworzenia (użyj filtrów u góry)",
+      "type": "table"
+    },
+
+    {
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 26 },
+      "id": 102,
+      "title": "✅ Keyword Queue — Już Przetworzone (kliknij aby rozwinąć)",
+      "type": "row",
+      "panels": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+          "fieldConfig": {
+            "defaults": { "custom": { "filterable": true } },
+            "overrides": [
+              { "matcher": { "id": "byName", "options": "status" }, "properties": [
+                { "id": "custom.displayMode", "value": "color-text" },
+                { "id": "mappings", "value": [{ "options": {
+                  "auto_approved": { "color": "green", "text": "✅ auto_approved" },
+                  "approved": { "color": "blue", "text": "⭐ approved" }
+                }, "type": "value" }] }
+              ]}
+            ]
+          },
+          "gridPos": { "h": 14, "w": 24, "x": 0, "y": 27 },
+          "id": 11,
+          "options": {
+            "showHeader": true,
+            "sortBy": [{ "displayName": "checked_at", "desc": true }],
+            "cellHeight": "sm",
+            "footer": { "show": true, "countRows": true, "reducer": ["count"] }
+          },
+          "targets": [{
+            "rawSql": "SELECT id, keyword, status, total_results, COALESCE(priority, 0) as priority, focus_tag, checked_at, created_at FROM keyword_queue WHERE status IN ('auto_approved', 'approved') AND total_results IS NOT NULL AND ('$keyword_filter' = '' OR keyword ILIKE '%$keyword_filter%') AND ('$focus_tag_filter' = '' OR focus_tag = '$focus_tag_filter') ORDER BY checked_at DESC LIMIT 500;",
+            "refId": "A",
+            "format": "table"
+          }],
+          "title": "Przetworzone Keywords (BS Check Complete)",
+          "type": "table"
+        }
+      ]
+    },
+    {
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 27 },
+      "id": 103,
+      "title": "❌ Odrzucone Keywords (kliknij aby rozwinąć)",
+      "type": "row",
+      "panels": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+          "fieldConfig": { "defaults": { "custom": { "filterable": true } }, "overrides": [] },
+          "gridPos": { "h": 12, "w": 24, "x": 0, "y": 28 },
+          "id": 12,
+          "options": { "showHeader": true, "sortBy": [{ "displayName": "checked_at", "desc": true }], "cellHeight": "sm", "footer": { "show": true, "countRows": true, "reducer": ["count"] } },
+          "targets": [{
+            "rawSql": "SELECT id, keyword, status, total_results, checked_at, created_at FROM keyword_queue WHERE status = 'rejected' AND ('$keyword_filter' = '' OR keyword ILIKE '%$keyword_filter%') ORDER BY checked_at DESC LIMIT 300;",
+            "refId": "A",
+            "format": "table"
+          }],
+          "title": "Rejected Keywords",
+          "type": "table"
+        }
+      ]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 28 },
+      "id": 104,
+      "title": "📦 MD Enrichment Queue",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "orange", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 29 },
+      "id": 20,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM keyword_research_products WHERE sort_type = 'bestsellers' AND (md_analyzed IS NULL OR md_analyzed = false);", "refId": "A", "format": "table" }],
+      "title": "📋 MD Pending",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 29 },
+      "id": 21,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM keyword_research_products WHERE sort_type = 'bestsellers' AND md_analyzed = true;", "refId": "A", "format": "table" }],
+      "title": "✅ MD Done",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 29 },
+      "id": 22,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM keyword_products_enriched;", "refId": "A", "format": "table" }],
+      "title": "🔢 Total Enriched",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "purple", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 29 },
+      "id": 23,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(DISTINCT keyword) as v FROM keyword_research_products WHERE sort_type = 'bestsellers';", "refId": "A", "format": "table" }],
+      "title": "📊 Unique Keywords",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "custom": { "filterable": true } }, "overrides": [] },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 33 },
+      "id": 24,
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "pending", "desc": true }], "cellHeight": "sm", "footer": { "show": true, "countRows": true, "reducer": ["count"] } },
+      "targets": [{
+        "rawSql": "SELECT keyword, count(*) FILTER (WHERE md_analyzed IS NULL OR md_analyzed = false) as pending, count(*) FILTER (WHERE md_analyzed = true) as done, count(*) as total FROM keyword_research_products WHERE sort_type = 'bestsellers' AND ('$keyword_filter' = '' OR keyword ILIKE '%$keyword_filter%') GROUP BY keyword HAVING count(*) FILTER (WHERE md_analyzed IS NULL OR md_analyzed = false) > 0 ORDER BY count(*) FILTER (WHERE md_analyzed IS NULL OR md_analyzed = false) DESC LIMIT 200;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "MD Enrichment — Keywords z Pending Products",
+      "type": "table"
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 43 },
+      "id": 105,
+      "title": "🎯 Niche Competition Queue",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 44 },
+      "id": 30,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM niche_competition_analysis;", "refId": "A", "format": "table" }],
+      "title": "✅ Niche Analyzed",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 44 },
+      "id": 31,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM niche_competition_analysis WHERE trademark_status = 'safe';", "refId": "A", "format": "table" }],
+      "title": "🟢 Safe Niches",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 44 },
+      "id": 32,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM niche_competition_analysis WHERE trademark_status = 'trademarked';", "refId": "A", "format": "table" }],
+      "title": "🔴 Trademarked",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "orange", "value": null }] } }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 44 },
+      "id": 33,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{ "rawSql": "SELECT count(*) as v FROM niche_analysis_locks;", "refId": "A", "format": "table" }],
+      "title": "🔒 Active Locks",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": { "custom": { "filterable": true } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "trademark_status" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [{ "options": {
+              "safe": { "color": "green", "text": "✅ safe" },
+              "trademarked": { "color": "red", "text": "❌ TM" },
+              "unknown": { "color": "yellow", "text": "❓" }
+            }, "type": "value" }] }
+          ]}
+        ]
+      },
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 48 },
+      "id": 34,
+      "options": { "showHeader": true, "sortBy": [{ "displayName": "analyzed_at", "desc": true }], "cellHeight": "sm", "footer": { "show": true, "countRows": true, "reducer": ["count"] } },
+      "targets": [{
+        "rawSql": "SELECT a.id, a.asin, a.search_keyword, a.extracted_keyword, a.total_search_results, a.exact_competitors, a.exact_merch, a.exact_fba, ROUND(a.competition_ratio * 100, 1) as ratio_pct, a.trademark_status, a.source_bsr, a.analyzed_at FROM niche_competition_analysis a WHERE ('$keyword_filter' = '' OR a.search_keyword ILIKE '%$keyword_filter%' OR a.extracted_keyword ILIKE '%$keyword_filter%') ORDER BY a.analyzed_at DESC LIMIT 200;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "Niche Competition — Ostatnie analizy (filtruj keyword u góry)",
+      "type": "table"
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 60 },
+      "id": 106,
+      "title": "📈 Throughput — Wydajność przetwarzania",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "bars", "fillOpacity": 80, "stacking": { "mode": "normal" } } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "safe" }, "properties": [{ "id": "color", "value": { "fixedColor": "green", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "trademarked" }, "properties": [{ "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "unknown" }, "properties": [{ "id": "color", "value": { "fixedColor": "yellow", "mode": "fixed" } }] }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 61 },
+      "id": 40,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [{
+        "rawSql": "SELECT date_trunc('hour', analyzed_at) as time, SUM(CASE WHEN trademark_status='safe' THEN 1 ELSE 0 END) as safe, SUM(CASE WHEN trademark_status='trademarked' THEN 1 ELSE 0 END) as trademarked, SUM(CASE WHEN trademark_status='unknown' OR trademark_status IS NULL THEN 1 ELSE 0 END) as unknown FROM niche_competition_analysis WHERE analyzed_at > NOW() - INTERVAL '7 days' GROUP BY 1 ORDER BY 1;",
+        "refId": "A",
+        "format": "time_series"
+      }],
+      "title": "Niche Analyses per Hour (7 dni)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "bars", "fillOpacity": 80 } },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 61 },
+      "id": 41,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } },
+      "targets": [{
+        "rawSql": "SELECT date_trunc('hour', created_at) as time, count(*) as \"New Keywords\" FROM keyword_queue WHERE created_at > NOW() - INTERVAL '7 days' GROUP BY 1 ORDER BY 1;",
+        "refId": "A",
+        "format": "time_series"
+      }],
+      "title": "New Keywords Queued per Hour (7 dni)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 36,
+  "style": "dark",
+  "tags": ["queue", "workflow", "ai-stack"],
+  "time": { "from": "now-24h", "to": "now" },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Queue Management — Workflow Priorities",
+  "uid": "queue-management-v1",
+  "version": 1
+}

@@ -1,0 +1,12 @@
+# Minimal deps for cloud runner (no marvin, controlflow, Docker CLI)
+prefect>=3.0,<4
+httpx>=0.25,<1
+psycopg2-binary>=2.9,<3
+requests>=2.31,<3
+pyyaml>=6.0,<7
+python-dotenv>=1.0,<2
+apikeyrotator>=0.5
+aiohttp>=3.9,<4
+pysocks
+# BananaFlow Gemini integration
+google-genai>=1.0,<2

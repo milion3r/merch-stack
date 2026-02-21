@@ -26,7 +26,8 @@ from scrapers.keyword_research_db import (
     get_next_keywords_to_process,
     update_workflow_progress,
 )
-from scrapers.workflow_settings import get_setting_float, get_setting_int
+from scrapers.workflow_settings import get_setting_float, get_setting_int, get_active_profiles, init_search_profiles_tables
+from scrapers.amazon_refinements import build_refinements_list, SORT_TYPES
 
 # Sort values for Oxylabs amazon_search
 SORT_BESTSELLERS = "bestsellers"
@@ -156,7 +157,8 @@ def parse_all_results(content) -> list[dict]:
 @task(name="search_keyword_sort", retries=1, retry_delay_seconds=10, cache_policy=None)
 def search_keyword_sort(client: OxylabsClient, keyword: str,
                         sort_by: str, page: int,
-                        price_min: float = 13.39, price_max: float = 23.00) -> dict:
+                        price_min: float = 13.39, price_max: float = 23.00,
+                        extra_refinements: list[str] = None) -> dict:
     """Run one Oxylabs search request and save results."""
     logger = get_run_logger()
 
@@ -176,6 +178,7 @@ def search_keyword_sort(client: OxylabsClient, keyword: str,
         seller=AMAZON_SELLER_ID,
         price_min=price_min,
         price_max=price_max,
+        extra_refinements=extra_refinements,
     )
 
     results = data.get("results", [{}])
@@ -197,10 +200,13 @@ def search_keyword_sort(client: OxylabsClient, keyword: str,
     # Count result types
     result_groups = content.get("results", {})
     result_types = {}
-    for rtype in ["organic", "paid", "amazons_choices", "suggested"]:
-        items = result_groups.get(rtype, [])
-        if items:
-            result_types[rtype] = len(items)
+    if isinstance(result_groups, dict):
+        for rtype in ["organic", "paid", "amazons_choices", "suggested"]:
+            items = result_groups.get(rtype, [])
+            if items:
+                result_types[rtype] = len(items)
+    elif isinstance(result_groups, list):
+        result_types["organic"] = len(result_groups)
 
     # Save to DB
     saved = save_search_results(keyword, sort_label, page, products,
@@ -256,6 +262,19 @@ def keyword_research_flow(keywords: Optional[list[str]] = None) -> dict:
     # Init DB tables
     init_keyword_research_tables()
 
+    init_search_profiles_tables()
+    profiles = get_active_profiles()
+    if not profiles:
+        # Fallback: use global settings (backward compatible)
+        profiles = [{
+            "id": 0, "name": "Global Settings",
+            "seller": AMAZON_SELLER_ID,
+            "price_min": price_min, "price_max": price_max,
+            "sort_types": ["bestsellers", "featured", "most_recent"],
+            "bestseller_pages": bestseller_pages,
+        }]
+    logger.info(f"Active profiles: {[p['name'] for p in profiles]}")
+
     client = OxylabsClient()
     all_results = []
     total_api_calls = 0
@@ -271,9 +290,6 @@ def keyword_research_flow(keywords: Optional[list[str]] = None) -> dict:
         update_workflow_progress("keyword_research", current_keyword=keyword,
                                  items_done=kw_idx,
                                  progress_pct=round(kw_idx / len(keywords) * 100, 1))
-        logger.info(f"\n{'='*60}")
-        logger.info(f"[{kw_idx+1}/{len(keywords)}] Keyword: '{keyword}'")
-        logger.info(f"{'='*60}")
 
         keyword_total_results = None
         keyword_last_page = None
@@ -281,52 +297,52 @@ def keyword_research_flow(keywords: Optional[list[str]] = None) -> dict:
         keyword_result_types = {}
         bestseller_pages_scraped = 0
 
-        # --- Bestsellers pages 1..N (from settings) ---
-        for page in range(1, bestseller_pages + 1):
-            result = search_keyword_sort(client, keyword, SORT_BESTSELLERS, page,
-                                         price_min=price_min, price_max=price_max)
-            total_api_calls += 1
+        for profile in profiles:
+            prof_name = profile["name"]
+            prof_price_min = profile.get("price_min") or price_min
+            prof_price_max = profile.get("price_max") or price_max
+            prof_seller = profile.get("seller") or AMAZON_SELLER_ID
+            prof_bs_pages = profile.get("bestseller_pages") or bestseller_pages
+            prof_sorts = profile.get("sort_types") or ["bestsellers", "featured", "most_recent"]
 
-            # Always update from latest page
-            keyword_last_page = result["last_visible_page"]
+            # Build refinements from profile filters (only for real profiles, not fallback)
+            extra_refs = build_refinements_list(profile) if profile.get("id") else None
 
-            if page == 1:
-                keyword_refinements = result.get("refinements")
+            logger.info(f"  Profile '{prof_name}': sorts={prof_sorts}, refinements={len(extra_refs or [])}")
 
-            # Track result types across all pages
-            for rtype, count in result.get("result_types", {}).items():
-                keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count
+            for sort_type_key in prof_sorts:
+                sort_value = SORT_TYPES.get(sort_type_key, sort_type_key)
+                pages_to_scrape = prof_bs_pages if sort_value == "bestsellers" else 1
 
-            bestseller_pages_scraped = page
+                for page in range(1, pages_to_scrape + 1):
+                    result = search_keyword_sort(
+                        client, keyword, sort_value, page,
+                        price_min=prof_price_min, price_max=prof_price_max,
+                        extra_refinements=extra_refs,
+                    )
+                    total_api_calls += 1
 
-            # If no products found, this keyword has fewer pages
-            if result["products_found"] == 0:
-                logger.info(f"  No more results at page {page}, stopping bestseller pages")
-                break
+                    keyword_last_page = result["last_visible_page"]
 
-            # total_results_count from the LAST bestseller page (page 3 preferred)
-            if result["total_results_count"]:
-                keyword_total_results = result["total_results_count"]
+                    if page == 1 and sort_value == "bestsellers" and keyword_refinements is None:
+                        keyword_refinements = result.get("refinements")
 
-            all_results.append(result)
+                    for rtype, count in result.get("result_types", {}).items():
+                        keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count
 
-        # --- Featured page 1 ---
-        result = search_keyword_sort(client, keyword, SORT_FEATURED, 1,
-                                     price_min=price_min, price_max=price_max)
-        total_api_calls += 1
-        for rtype, count in result.get("result_types", {}).items():
-            keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count
-        all_results.append(result)
+                    if sort_value == "bestsellers":
+                        bestseller_pages_scraped = page
 
-        # --- Newest Arrivals page 1 ---
-        result = search_keyword_sort(client, keyword, SORT_NEWEST, 1,
-                                     price_min=price_min, price_max=price_max)
-        total_api_calls += 1
-        for rtype, count in result.get("result_types", {}).items():
-            keyword_result_types[rtype] = keyword_result_types.get(rtype, 0) + count
-        all_results.append(result)
+                    if result["products_found"] == 0:
+                        logger.info(f"  No more results at page {page}, stopping")
+                        break
 
-        # --- Save keyword stats ---
+                    if result["total_results_count"]:
+                        keyword_total_results = result["total_results_count"]
+
+                    all_results.append(result)
+
+        # --- Save keyword stats (after all profiles) ---
         save_keyword_stats(
             keyword=keyword,
             total_results=keyword_total_results or 0,

@@ -1,0 +1,10 @@
+# Ignore everything except what cloud runner needs
+*
+!Dockerfile.cloudrun
+!Dockerfile.bananaflow-api
+!cloudbuild-api.yaml
+!requirements-cloud.txt
+!flows/
+# Re-ignore __pycache__
+flows/scrapers/__pycache__/
+flows/bananaflow/__pycache__/

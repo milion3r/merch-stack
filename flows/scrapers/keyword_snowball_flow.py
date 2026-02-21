@@ -18,6 +18,7 @@ from prefect import flow, task, get_run_logger
 
 from scrapers.keyword_research_db import get_conn, enqueue_keywords
 from scrapers.workflow_settings import get_setting_int
+from scrapers.workflow_settings import get_active_tiers, init_search_profiles_tables
 
 logger = logging.getLogger(__name__)
 
@@ -156,21 +157,31 @@ def _dedup_similar(candidates: list[dict]) -> list[dict]:
 
 
 @task(name="extract_snowball_keywords")
-def extract_snowball_keywords(bsr_min: int, bsr_max: int, tier_label: str) -> list[dict]:
+def extract_snowball_keywords(bsr_min: int, bsr_max: int, tier_label: str,
+                               min_words: int = 3, max_words: int = 5,
+                               min_date_added: str = None,
+                               min_phrase_count: int = None) -> list[dict]:
     """Extract keyword phrases from product titles in a BSR tier."""
     log = get_run_logger()
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
+            date_filter = ""
+            query_params = [bsr_min, bsr_max]
+            if min_date_added:
+                date_filter = "AND scraped_at >= %s"
+                query_params.append(min_date_added)
+
+            cur.execute(f"""
                 SELECT DISTINCT ON (asin) asin, title, md_bsr
                 FROM keyword_products_enriched
                 WHERE md_bsr IS NOT NULL
                   AND md_bsr >= %s AND md_bsr < %s
                   AND md_found = TRUE
                   AND title IS NOT NULL
+                  {date_filter}
                 ORDER BY asin, md_bsr ASC
-            """, (bsr_min, bsr_max))
+            """, query_params)
             products = cur.fetchall()
 
     log.info(f"Tier {tier_label} (BSR {bsr_min:,}-{bsr_max:,}): {len(products)} products")
@@ -179,7 +190,7 @@ def extract_snowball_keywords(bsr_min: int, bsr_max: int, tier_label: str) -> li
     phrase_sources = {}  # phrase -> list of ASINs
 
     for asin, title, bsr in products:
-        phrases = _extract_phrases(title)
+        phrases = _extract_phrases(title, min_words=min_words, max_words=max_words)
         for phrase in phrases:
             phrase_counter[phrase] += 1
             if phrase not in phrase_sources:
@@ -188,7 +199,7 @@ def extract_snowball_keywords(bsr_min: int, bsr_max: int, tier_label: str) -> li
 
     # Keep phrases that appear in 2+ products (validated demand)
     # For tier A (<100k), also keep unique phrases (proven sellers)
-    min_count = 1 if tier_label == "A" else 2
+    min_count = min_phrase_count if min_phrase_count is not None else (1 if tier_label == "A" else 2)
     candidates = [
         {
             "keyword": phrase,
@@ -458,6 +469,9 @@ def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
     min_w, max_w, bsr_tiers = _get_snowball_config()
     log.info(f"Snowball config: words={min_w}-{max_w}, tiers={[(t[0], t[1], t[2]) for t in bsr_tiers]}")
 
+    init_search_profiles_tables()
+    db_tiers = get_active_tiers()
+
     # Step 0: Measure quality of current snowball
     quality = measure_snowball_quality()
 
@@ -470,31 +484,50 @@ def keyword_snowball_flow(max_per_tier: int = 50) -> dict:
     tier_results = {}
 
     # BSR-based tiers
-    for tier_label, bsr_min, bsr_max in bsr_tiers:
-        candidates = extract_snowball_keywords(bsr_min, bsr_max, tier_label)
-        new_keywords = filter_new_keywords(candidates)
-        added = enqueue_snowball_keywords(new_keywords, max_per_tier=max_per_tier)
-        total_added += added
+    if db_tiers:
+        log.info(f"Using {len(db_tiers)} tiers from DB")
+        for tier in db_tiers:
+            tier_name = tier["name"]
+            if tier["source"] == "newest":
+                candidates = extract_newest_keywords()
+            else:
+                candidates = extract_snowball_keywords(
+                    tier["bsr_min"], tier["bsr_max"], tier_name,
+                    min_words=tier.get("min_words", 3),
+                    max_words=tier.get("max_words", 5),
+                    min_date_added=str(tier["min_date_added"]) if tier.get("min_date_added") else None,
+                    min_phrase_count=tier.get("min_phrase_count"),
+                )
+            new_keywords = filter_new_keywords(candidates)
+            added = enqueue_snowball_keywords(new_keywords, max_per_tier=tier.get("max_keywords_per_tier", 50))
+            total_added += added
+            tier_results[tier_name] = {
+                "candidates": len(candidates), "new": len(new_keywords),
+                "added": added,
+                "bsr_range": f"{tier['bsr_min']:,}-{tier['bsr_max']:,}" if tier["source"] == "bsr" else "newest",
+            }
+    else:
+        # Fallback: use old hardcoded tiers from workflow_settings (backward compatible)
+        log.info("No DB tiers found, using legacy config")
+        for tier_label, bsr_min, bsr_max in bsr_tiers:
+            candidates = extract_snowball_keywords(bsr_min, bsr_max, tier_label)
+            new_keywords = filter_new_keywords(candidates)
+            added = enqueue_snowball_keywords(new_keywords, max_per_tier=max_per_tier)
+            total_added += added
+            tier_results[tier_label] = {
+                "candidates": len(candidates), "new": len(new_keywords),
+                "added": added, "bsr_range": f"{bsr_min:,}-{bsr_max:,}",
+            }
 
-        tier_results[tier_label] = {
-            "candidates": len(candidates),
-            "new": len(new_keywords),
-            "added": added,
-            "bsr_range": f"{bsr_min:,}-{bsr_max:,}",
+        # Legacy newest tier
+        newest_candidates = extract_newest_keywords()
+        newest_new = filter_new_keywords(newest_candidates)
+        newest_added = enqueue_snowball_keywords(newest_new, max_per_tier=max_per_tier)
+        total_added += newest_added
+        tier_results["N"] = {
+            "candidates": len(newest_candidates), "new": len(newest_new),
+            "added": newest_added, "bsr_range": "newest",
         }
-
-    # Newest products tier
-    newest_candidates = extract_newest_keywords()
-    newest_new = filter_new_keywords(newest_candidates)
-    newest_added = enqueue_snowball_keywords(newest_new, max_per_tier=max_per_tier)
-    total_added += newest_added
-
-    tier_results["N"] = {
-        "candidates": len(newest_candidates),
-        "new": len(newest_new),
-        "added": newest_added,
-        "bsr_range": "newest",
-    }
 
     log.info(f"\n{'=' * 60}")
     log.info(f"SNOWBALL COMPLETE — {total_added} new keywords added to queue")

@@ -1,0 +1,25 @@
+# Slim Dockerfile for Cloud Run Worker Pool
+# Target: <300 MB image, ~250 MB RAM runtime
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install only needed dependencies (no Docker CLI, no marvin/controlflow)
+COPY requirements-cloud.txt .
+RUN pip install --no-cache-dir -r requirements-cloud.txt
+
+# Copy only flow code
+COPY flows/scrapers/ ./scrapers/
+COPY flows/bananaflow/ ./bananaflow/
+COPY flows/cloud_runner_docker.py .
+COPY flows/cloud_runner_lite.py .
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    MALLOC_TRIM_THRESHOLD_=65536
+
+# Healthcheck via process existence
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+  CMD pgrep -f "cloud_runner" || exit 1
+
+CMD ["python", "cloud_runner_docker.py"]

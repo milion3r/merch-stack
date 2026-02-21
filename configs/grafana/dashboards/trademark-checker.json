@@ -1,0 +1,757 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "liveNow": false,
+  "templating": {
+    "list": [
+      {
+        "name": "tm_status",
+        "label": "Trademark Status",
+        "type": "custom",
+        "query": "all : All,safe : ✅ Safe,trademarked : ❌ Trademarked,unknown : ❓ Unknown",
+        "current": { "text": "All", "value": "all" },
+        "options": [
+          { "text": "All", "value": "all", "selected": true },
+          { "text": "✅ Safe", "value": "safe", "selected": false },
+          { "text": "❌ Trademarked", "value": "trademarked", "selected": false },
+          { "text": "❓ Unknown", "value": "unknown", "selected": false }
+        ],
+        "hide": 0
+      },
+      {
+        "name": "competition_filter",
+        "label": "Competition Filter",
+        "description": "Filter by competition ratio: Niska <25%, Średnia 25-50%, Wysoka >50%",
+        "type": "custom",
+        "query": "all : All,low : 🟢 Niska (<25%),medium : 🟠 Średnia (25-50%),high : 🔴 Wysoka (>50%)",
+        "current": { "text": "All", "value": "all" },
+        "options": [
+          { "text": "All", "value": "all", "selected": true },
+          { "text": "🟢 Niska (<25%)", "value": "low", "selected": false },
+          { "text": "🟠 Średnia (25-50%)", "value": "medium", "selected": false },
+          { "text": "🔴 Wysoka (>50%)", "value": "high", "selected": false }
+        ],
+        "hide": 0
+      },
+      {
+        "name": "min_total_results",
+        "label": "Min Total Results",
+        "type": "textbox",
+        "current": { "text": "0", "value": "0" },
+        "options": [{ "text": "0", "value": "0", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "max_total_results",
+        "label": "Max Total Results",
+        "type": "textbox",
+        "current": { "text": "999999", "value": "999999" },
+        "options": [{ "text": "999999", "value": "999999", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "min_exact_competitors",
+        "label": "Min Exact Competitors",
+        "type": "textbox",
+        "current": { "text": "0", "value": "0" },
+        "options": [{ "text": "0", "value": "0", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "max_exact_competitors",
+        "label": "Max Exact Competitors",
+        "type": "textbox",
+        "current": { "text": "999", "value": "999" },
+        "options": [{ "text": "999", "value": "999", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "min_merch",
+        "label": "Min Merch Count",
+        "type": "textbox",
+        "current": { "text": "0", "value": "0" },
+        "options": [{ "text": "0", "value": "0", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "max_merch",
+        "label": "Max Merch Count",
+        "type": "textbox",
+        "current": { "text": "999", "value": "999" },
+        "options": [{ "text": "999", "value": "999", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "min_fba",
+        "label": "Min FBA Count",
+        "type": "textbox",
+        "current": { "text": "0", "value": "0" },
+        "options": [{ "text": "0", "value": "0", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "max_fba",
+        "label": "Max FBA Count",
+        "type": "textbox",
+        "current": { "text": "999", "value": "999" },
+        "options": [{ "text": "999", "value": "999", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "min_ratio",
+        "label": "Min Competition Ratio %",
+        "type": "textbox",
+        "current": { "text": "0", "value": "0" },
+        "options": [{ "text": "0", "value": "0", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "max_ratio",
+        "label": "Max Competition Ratio %",
+        "type": "textbox",
+        "current": { "text": "100", "value": "100" },
+        "options": [{ "text": "100", "value": "100", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "min_bsr",
+        "label": "Min Source BSR",
+        "type": "textbox",
+        "current": { "text": "0", "value": "0" },
+        "options": [{ "text": "0", "value": "0", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "max_bsr",
+        "label": "Max Source BSR",
+        "type": "textbox",
+        "current": { "text": "9999999", "value": "9999999" },
+        "options": [{ "text": "9999999", "value": "9999999", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "keyword_search",
+        "label": "🔍 Keyword Search",
+        "type": "textbox",
+        "current": { "text": "", "value": "" },
+        "options": [{ "text": "", "value": "", "selected": true }],
+        "hide": 0
+      },
+      {
+        "name": "selected_analysis_id",
+        "label": "📋 Analysis ID (search results)",
+        "type": "textbox",
+        "current": { "text": "", "value": "" },
+        "options": [{ "text": "", "value": "", "selected": true }],
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "🔍 Trademark Checker — Przebieg Pracy (Workflow)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Dashboard --" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 1 },
+      "id": 1,
+      "options": {
+        "mode": "markdown",
+        "content": "# 🛡️ Trademark Checker — 3-Layer Workflow\n\n```\n┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐\n│  KEYWORD INPUT  (np. \"Funny Dachshund Dad Dog Lover T-Shirt\")                                         │\n└──────────────────────────────────┬──────────────────────────────────────────────────────────────────────┘\n                                   ▼\n┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐\n│  STEP 0: CACHE CHECK (30-day TTL)                                                                     │\n│  ├─ Query: SELECT * FROM trademark_cache WHERE keyword = $1 AND checked_at > NOW() - 30 days          │\n│  ├─ HIT  → return cached result (is_safe, risk_level, details)    ⚡ <1ms                             │\n│  └─ MISS → proceed to Step 1                                                                          │\n└──────────────────────────────────┬──────────────────────────────────────────────────────────────────────┘\n                                   ▼\n┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐\n│  STEP 1: SANITIZE KEYWORD                                                                             │\n│  ├─ Remove: t-shirt, shirt, tee, hoodie, sweatshirt, tank top, clothing terms                         │\n│  ├─ Example: \"Funny Dachshund Dad Dog Lover T-Shirt\" → \"funny dachshund dad dog lover\"                │\n│  └─ Purpose: Clean keyword for trademark search                                                       │\n└──────────────────────────────────┬──────────────────────────────────────────────────────────────────────┘\n                                   ▼\n┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐\n│  STEP 2: KNOWN BRANDS CHECK (instant)                                              ⚡ <1ms            │\n│  ├─ 84 known brands/IP: Nike, Disney, Pokemon, Marvel, Star Wars, Hello Kitty...                      │\n│  ├─ Substring match against sanitized keyword                                                          │\n│  ├─ MATCH  → ❌ TRADEMARKED (instant reject, save to cache)                                           │\n│  └─ NO MATCH → proceed to Step 3                                                                      │\n└──────────────────────────────────┬──────────────────────────────────────────────────────────────────────┘\n                                   ▼\n┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐\n│  STEP 3: RapidAPI USPTO LOOKUP                                                     ⏱️ 1-3s            │\n│  ├─ API: GET trademarks-search.p.rapidapi.com/trademarks?keyword={sanitized}                          │\n│  ├─ Filter: _find_class025_conflicts()                                                                 │\n│  │   ├─ Status = LIVE (not dead/abandoned)                                                             │\n│  │   ├─ Class 025 (clothing/apparel)                                                                   │\n│  │   ├─ Mark ≤ 4 words (prevents generic matches)                                                     │\n│  │   └─ Exact word match (mark words ⊆ search words)                                                 │\n│  ├─ CONFLICT FOUND → ❌ TRADEMARKED (save to cache with mark details)                                 │\n│  └─ NO CONFLICT   → proceed to Step 4                                                                 │\n└──────────────────────────────────┬──────────────────────────────────────────────────────────────────────┘\n                                   ▼\n┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐\n│  STEP 4: AI BRAND DETECTION (deepseek-v3 via iFlow)                                ⏱️ 5-30s           │\n│  ├─ Model: deepseek-v3 @ http://host.docker.internal:8317/v1                                          │\n│  ├─ Prompt: \"Is this a recognizable brand, IP, celebrity, sports team?\"                               │\n│  ├─ Timeout: 30s (ThreadPoolExecutor)                                                                  │\n│  ├─ Guard: AI must identify SPECIFIC brand name (len > 1 char)                                        │\n│  ├─ BRAND FOUND    → ❌ TRADEMARKED (save to cache)                                                   │\n│  ├─ NO BRAND       → ✅ SAFE (save to cache)                                                          │\n│  └─ TIMEOUT/ERROR  → ✅ SAFE (conservative fallback)                                                  │\n└──────────────────────────────────┬──────────────────────────────────────────────────────────────────────┘\n                                   ▼\n┌─────────────────────────────────────────────────────────────────────────────────────────────────────────┐\n│  OUTPUT → { is_safe: bool, details: { risk_level, mark_name, source, ... } }                          │\n│  ├─ Saved to: trademark_cache (PostgreSQL, 30-day TTL)                                                │\n│  └─ Used by: niche_competition_flow.py → skip trademarked keywords                                    │\n└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘\n```"
+      },
+      "title": "Workflow Diagram",
+      "type": "text"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 11 },
+      "id": 101,
+      "title": "📊 Trademark Cache — Statystyki",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 12 },
+      "id": 2,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(*) as \"Total Checks\" FROM trademark_cache;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "🔢 Total w Cache",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 12 },
+      "id": 3,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(*) as \"Safe\" FROM trademark_cache WHERE is_safe = true;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "✅ Safe Keywords",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 12 },
+      "id": 4,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(*) as \"Trademarked\" FROM trademark_cache WHERE is_safe = false;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "❌ Trademarked",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [
+            { "color": "red", "value": null },
+            { "color": "orange", "value": 30 },
+            { "color": "yellow", "value": 50 },
+            { "color": "green", "value": 70 }
+          ]}
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 12, "y": 12 },
+      "id": 5,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT ROUND(100.0 * SUM(CASE WHEN is_safe THEN 1 ELSE 0 END) / NULLIF(count(*), 0), 1) as \"Safe %\" FROM trademark_cache;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "📈 Safe Rate %",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "purple", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 12 },
+      "id": 6,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(*) as \"Last 24h\" FROM trademark_cache WHERE checked_at > NOW() - INTERVAL '24 hours';",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "🕐 Checks (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "orange", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 12 },
+      "id": 7,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(DISTINCT risk_level) as \"Risk Levels\" FROM trademark_cache;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "⚠️ Risk Levels",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 17 },
+      "id": 102,
+      "title": "📋 Wyniki Trademark — Szczegóły",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "is_safe" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [
+              { "options": { "false": { "color": "red", "text": "❌ TRADEMARKED" }, "true": { "color": "green", "text": "✅ SAFE" } }, "type": "value" }
+            ]}
+          ]},
+          { "matcher": { "id": "byName", "options": "risk_level" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [
+              { "options": { "High": { "color": "red", "text": "🔴 High" }, "Medium": { "color": "orange", "text": "🟠 Medium" }, "Low": { "color": "yellow", "text": "🟡 Low" }, "Safe": { "color": "green", "text": "🟢 Safe" } }, "type": "value" }
+            ]}
+          ]}
+        ]
+      },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 18 },
+      "id": 8,
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "checked_at", "desc": true }],
+        "cellHeight": "sm",
+        "footer": { "show": true, "countRows": true, "reducer": ["count"] }
+      },
+      "targets": [{
+        "rawSql": "SELECT keyword, is_safe, risk_level, mark_name, status, checked_at FROM trademark_cache ORDER BY checked_at DESC LIMIT 50;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "Ostatnie 50 Trademark Checks",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
+      "id": 9,
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "checked_at", "desc": true }],
+        "cellHeight": "sm"
+      },
+      "targets": [{
+        "rawSql": "SELECT keyword, mark_name, risk_level, status, serial_number, filing_date, checked_at FROM trademark_cache WHERE is_safe = false ORDER BY checked_at DESC LIMIT 30;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "❌ Odrzucone — Trademarked Keywords",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
+      "id": 10,
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": true },
+        "pieType": "donut",
+        "tooltip": { "mode": "single" },
+        "legend": { "displayMode": "list", "placement": "right" }
+      },
+      "targets": [{
+        "rawSql": "SELECT risk_level as \"metric\", count(*) as \"value\" FROM trademark_cache GROUP BY risk_level ORDER BY count(*) DESC;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "Risk Level Distribution",
+      "type": "piechart"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 36 },
+      "id": 103,
+      "title": "📈 Niche Competition — Trademark Impact",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 37 },
+      "id": 11,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(*) as \"Total Analyses\" FROM niche_competition_analysis;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "🔢 Total Niche Analyses",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 37 },
+      "id": 12,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(*) as \"Safe\" FROM niche_competition_analysis WHERE trademark_status = 'safe';",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "✅ Przeszły TM Check",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 37 },
+      "id": 13,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(*) as \"Trademarked\" FROM niche_competition_analysis WHERE trademark_status = 'trademarked';",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "❌ Odrzucone (TM)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "yellow", "value": null }] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 37 },
+      "id": 14,
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "auto", "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [{
+        "rawSql": "SELECT count(*) as \"Unknown\" FROM niche_competition_analysis WHERE trademark_status = 'unknown' OR trademark_status IS NULL;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "❓ Bez TM Check (stare)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": { "mode": "normal" }
+          }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "safe" }, "properties": [{ "id": "color", "value": { "fixedColor": "green", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "trademarked" }, "properties": [{ "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "unknown" }, "properties": [{ "id": "color", "value": { "fixedColor": "yellow", "mode": "fixed" } }] }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 42 },
+      "id": 15,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi" }
+      },
+      "targets": [{
+        "rawSql": "SELECT date_trunc('hour', analyzed_at) as time, SUM(CASE WHEN trademark_status = 'safe' THEN 1 ELSE 0 END) as \"safe\", SUM(CASE WHEN trademark_status = 'trademarked' THEN 1 ELSE 0 END) as \"trademarked\", SUM(CASE WHEN trademark_status = 'unknown' OR trademark_status IS NULL THEN 1 ELSE 0 END) as \"unknown\" FROM niche_competition_analysis WHERE analyzed_at > NOW() - INTERVAL '7 days' GROUP BY date_trunc('hour', analyzed_at) ORDER BY time;",
+        "refId": "A",
+        "format": "time_series"
+      }],
+      "title": "Niche Analyses per Hour (by TM Status) — 7 dni",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "pointSize": 5,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 42 },
+      "id": 16,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "single" }
+      },
+      "targets": [{
+        "rawSql": "SELECT date_trunc('hour', checked_at) as time, count(*) as \"Trademark Checks\" FROM trademark_cache WHERE checked_at > NOW() - INTERVAL '7 days' GROUP BY date_trunc('hour', checked_at) ORDER BY time;",
+        "refId": "A",
+        "format": "time_series"
+      }],
+      "title": "Trademark Checks per Hour — 7 dni",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 50 },
+      "id": 104,
+      "title": "🏆 Niche Competition — Filtrowany Ranking (użyj zmiennych u góry)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "filterable": true }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "tm_status" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [
+              { "options": {
+                "safe": { "color": "green", "text": "✅ safe" },
+                "trademarked": { "color": "red", "text": "❌ TM" },
+                "unknown": { "color": "yellow", "text": "❓ unknown" }
+              }, "type": "value" }
+            ]}
+          ]},
+          { "matcher": { "id": "byName", "options": "ratio_pct" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "thresholds", "value": { "mode": "absolute", "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 30 },
+              { "color": "orange", "value": 50 },
+              { "color": "red", "value": 70 }
+            ]}}
+          ]},
+          { "matcher": { "id": "byName", "options": "is_merch_src" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [
+              { "options": { "true": { "color": "purple", "text": "🟣 Merch" }, "false": { "color": "blue", "text": "🔵 FBA" } }, "type": "value" }
+            ]}
+          ]},
+          { "matcher": { "id": "byName", "options": "id" }, "properties": [
+            { "id": "links", "value": [{ "title": "📋 Pokaż Search Results", "url": "/d/trademark-checker-v1/trademark-checker-and-niche-competition?var-selected_analysis_id=${__value.raw}&viewPanel=20", "targetBlank": false }] }
+          ]}
+        ]
+      },
+      "gridPos": { "h": 16, "w": 24, "x": 0, "y": 51 },
+      "id": 17,
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "ratio_pct", "desc": false }],
+        "cellHeight": "sm",
+        "footer": { "show": true, "countRows": true, "reducer": ["count"] }
+      },
+      "targets": [{
+        "rawSql": "SELECT a.id, a.asin, a.search_keyword, a.extracted_keyword, a.original_title, a.brand, a.is_merch_source as is_merch_src, a.source_bsr as bsr, a.total_search_results as total_results, a.pages_analyzed as pages, a.products_scanned as scanned, a.exact_competitors as exact_comp, a.exact_merch as merch, a.exact_fba as fba, a.exact_unknown_type as unknown_type, a.partial_competitors as partial, a.unrelated_count as unrelated, ROUND(a.competition_ratio * 100, 1) as ratio_pct, CASE WHEN COALESCE(a.competition_ratio,0) < 0.25 THEN '🟢 Niska' WHEN COALESCE(a.competition_ratio,0) < 0.50 THEN '🟠 Średnia' ELSE '🔴 Wysoka' END as competition_lvl, a.trademark_status as tm_status, a.analyzed_at FROM niche_competition_analysis a WHERE ('$tm_status' = 'all' OR a.trademark_status = '$tm_status') AND ('$competition_filter' = 'all' OR ('$competition_filter' = 'low' AND COALESCE(a.competition_ratio,0) < 0.25) OR ('$competition_filter' = 'medium' AND COALESCE(a.competition_ratio,0) >= 0.25 AND COALESCE(a.competition_ratio,0) < 0.50) OR ('$competition_filter' = 'high' AND COALESCE(a.competition_ratio,0) >= 0.50)) AND COALESCE(a.total_search_results, 0) BETWEEN ${min_total_results} AND ${max_total_results} AND COALESCE(a.exact_competitors, 0) BETWEEN ${min_exact_competitors} AND ${max_exact_competitors} AND COALESCE(a.exact_merch, 0) BETWEEN ${min_merch} AND ${max_merch} AND COALESCE(a.exact_fba, 0) BETWEEN ${min_fba} AND ${max_fba} AND COALESCE(a.competition_ratio * 100, 0) BETWEEN ${min_ratio} AND ${max_ratio} AND COALESCE(a.source_bsr, 0) BETWEEN ${min_bsr} AND ${max_bsr} AND ('$keyword_search' = '' OR a.search_keyword ILIKE '%$keyword_search%' OR a.extracted_keyword ILIKE '%$keyword_search%' OR a.original_title ILIKE '%$keyword_search%') ORDER BY a.analyzed_at DESC LIMIT 200;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "Niche Analyses — Filtrowany (kliknij ID aby zobaczyć search results)",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 67 },
+      "id": 105,
+      "title": "🔎 Keyword Search Results — Produkty z Amazon (wpisz Analysis ID u góry)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Dashboard --" },
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 68 },
+      "id": 18,
+      "options": {
+        "mode": "markdown",
+        "content": "### Jak używać:\n1. W tabeli powyżej **kliknij na ID** analizy → automatycznie wypełni zmienną `Analysis ID`\n2. Lub wpisz ręcznie ID w zmiennej **📋 Analysis ID** u góry dashboardu\n3. Poniżej wyświetlą się wszystkie produkty z Amazon search results dla tego keywordu"
+      },
+      "title": "",
+      "type": "text"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "filterable": true }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "classification" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [
+              { "options": {
+                "exact_match": { "color": "green", "text": "🎯 Exact" },
+                "partial_match": { "color": "orange", "text": "🟠 Partial" },
+                "unrelated": { "color": "red", "text": "❌ Unrelated" }
+              }, "type": "value" }
+            ]}
+          ]},
+          { "matcher": { "id": "byName", "options": "is_merch" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [
+              { "options": { "true": { "color": "purple", "text": "🟣 Merch" }, "false": { "color": "blue", "text": "🔵 FBA/Other" } }, "type": "value" }
+            ]}
+          ]},
+          { "matcher": { "id": "byName", "options": "is_sponsored" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [
+              { "options": { "true": { "color": "orange", "text": "📢 Sponsored" }, "false": { "color": "transparent", "text": "" } }, "type": "value" }
+            ]}
+          ]},
+          { "matcher": { "id": "byName", "options": "is_prime" }, "properties": [
+            { "id": "custom.displayMode", "value": "color-text" },
+            { "id": "mappings", "value": [
+              { "options": { "true": { "color": "blue", "text": "✓ Prime" }, "false": { "color": "transparent", "text": "" } }, "type": "value" }
+            ]}
+          ]},
+          { "matcher": { "id": "byName", "options": "asin" }, "properties": [
+            { "id": "links", "value": [{ "title": "🔗 Amazon", "url": "https://www.amazon.com/dp/${__value.raw}", "targetBlank": true }] }
+          ]}
+        ]
+      },
+      "gridPos": { "h": 14, "w": 24, "x": 0, "y": 71 },
+      "id": 20,
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "page", "desc": false }, { "displayName": "pos", "desc": false }],
+        "cellHeight": "sm",
+        "footer": { "show": true, "countRows": true, "reducer": ["count"] }
+      },
+      "targets": [{
+        "rawSql": "SELECT p.page, p.pos, p.asin, p.title, p.brand, p.price, p.rating, p.reviews_count as reviews, p.classification, p.is_merch, p.is_prime, p.is_sponsored FROM niche_competition_products p WHERE p.analysis_id = CASE WHEN '${selected_analysis_id}' = '' THEN 0 ELSE ${selected_analysis_id}::int END ORDER BY p.page, p.pos;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "📦 Search Results — Produkty (Analysis ID: ${selected_analysis_id})",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 85 },
+      "id": 21,
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [{
+        "rawSql": "SELECT a.id, a.search_keyword, a.extracted_keyword, a.total_search_results as total, a.exact_competitors as exact, a.exact_merch as merch, a.exact_fba as fba, ROUND(a.competition_ratio * 100, 1) as ratio_pct, a.trademark_status, a.ai_assessment FROM niche_competition_analysis a WHERE a.id = CASE WHEN '${selected_analysis_id}' = '' THEN 0 ELSE ${selected_analysis_id}::int END;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "📊 Analysis Summary (ID: ${selected_analysis_id})",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "🎯 Exact Match" }, "properties": [{ "id": "color", "value": { "fixedColor": "green", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "🟠 Partial Match" }, "properties": [{ "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "❌ Unrelated" }, "properties": [{ "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }] }
+        ]
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 85 },
+      "id": 22,
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": true },
+        "pieType": "donut",
+        "tooltip": { "mode": "single" },
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      },
+      "targets": [{
+        "rawSql": "SELECT CASE classification WHEN 'exact_match' THEN '🎯 Exact Match' WHEN 'partial_match' THEN '🟠 Partial Match' ELSE '❌ Unrelated' END as metric, count(*) as value FROM niche_competition_products WHERE analysis_id = CASE WHEN '${selected_analysis_id}' = '' THEN 0 ELSE ${selected_analysis_id}::int END GROUP BY classification;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "Classification Breakdown",
+      "type": "piechart"
+    },
+    {
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PCC52D03280B7034C" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "🟣 Merch" }, "properties": [{ "id": "color", "value": { "fixedColor": "purple", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "🔵 FBA/Other" }, "properties": [{ "id": "color", "value": { "fixedColor": "blue", "mode": "fixed" } }] }
+        ]
+      },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 85 },
+      "id": 23,
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": true },
+        "pieType": "donut",
+        "tooltip": { "mode": "single" },
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      },
+      "targets": [{
+        "rawSql": "SELECT CASE WHEN is_merch = true THEN '🟣 Merch' ELSE '🔵 FBA/Other' END as metric, count(*) as value FROM niche_competition_products WHERE analysis_id = CASE WHEN '${selected_analysis_id}' = '' THEN 0 ELSE ${selected_analysis_id}::int END AND classification = 'exact_match' GROUP BY is_merch;",
+        "refId": "A",
+        "format": "table"
+      }],
+      "title": "Merch vs FBA (Exact Only)",
+      "type": "piechart"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 36,
+  "style": "dark",
+  "tags": ["trademark", "niche-competition", "ai-stack"],
+  "time": { "from": "now-24h", "to": "now" },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Trademark Checker & Niche Competition",
+  "uid": "trademark-checker-v1",
+  "version": 2
+}

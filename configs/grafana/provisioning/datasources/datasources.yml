@@ -12,7 +12,7 @@ datasources:
   - name: PostgreSQL
     type: grafana-postgresql-datasource
     access: proxy
-    url: postgres:5432
+    url: postgres-tshirt:5432
     database: tshirt_db
     user: postgres
     editable: true

@@ -4,6 +4,13 @@ data/
 # Security assessments (sensitive)
 SECURITY_*.md
 
+# BananaFlow UI build artifacts & deps
+bananaflow-ui/node_modules/
+bananaflow-ui/dist/
+
+# API keys files
+docs/rapidapi-keys.txt
+
 # Python
 __pycache__/
 *.py[cod]
@@ -121,3 +128,11 @@ prefect-learning/
 
 # API keys
 docs/rapidapi-keys.txt
+
+# Temp/backup files
+*.bak
+flows/tmp_deploy.py
+
+# Large HTML files
+services/md-parser/HTMLS/
+services/md-parser/others/

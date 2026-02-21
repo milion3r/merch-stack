@@ -67,7 +67,9 @@ def detect_merch_signals(content: dict) -> list[MerchSignal]:
     bp_lower = bp.lower()
     
     desc = content.get("description", "") or ""
-    desc_lower = desc.lower()
+    if isinstance(desc, list):
+        desc = " ".join(str(d) for d in desc)
+    desc_lower = str(desc).lower()
     
     combined_text = bp_lower + " " + desc_lower
     
@@ -129,7 +131,11 @@ def is_merch_by_amazon(content: dict, min_signals: int = 1) -> tuple[bool, list[
     Returns:
         (is_merch, signal_names) tuple
     """
-    signals = detect_merch_signals(content)
+    try:
+        signals = detect_merch_signals(content)
+    except Exception as e:
+        logger.warning(f"Merch detection error: {e}")
+        signals = []
     signal_names = [s.value for s in signals]
     is_merch = len(signals) >= min_signals
     

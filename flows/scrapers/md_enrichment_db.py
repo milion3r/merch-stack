@@ -22,7 +22,7 @@ def _get_pool():
     global _pool
     if _pool is None or _pool.closed:
         _pool = psycopg2.pool.SimpleConnectionPool(
-            minconn=2, maxconn=10,
+            minconn=1, maxconn=3,
             host=DB_HOST, port=DB_PORT, dbname=DB_NAME,
             user=DB_USER, password=DB_PASSWORD,
         )
@@ -85,19 +85,14 @@ def init_enrichment_tables():
             """)
 
             # Add md_analyzed column to source table if missing
-            cur.execute("""
-                DO $$
-                BEGIN
-                    IF NOT EXISTS (
-                        SELECT 1 FROM information_schema.columns
-                        WHERE table_name = 'keyword_research_products'
-                        AND column_name = 'md_analyzed'
-                    ) THEN
-                        ALTER TABLE keyword_research_products
-                            ADD COLUMN md_analyzed BOOLEAN DEFAULT FALSE;
-                    END IF;
-                END $$;
-            """)
+            # Use lock_timeout to avoid hanging when scraper holds locks on the table
+            try:
+                cur.execute("SET lock_timeout = '3s'")
+                cur.execute("ALTER TABLE keyword_research_products ADD COLUMN IF NOT EXISTS md_analyzed BOOLEAN DEFAULT FALSE")
+                cur.execute("SET lock_timeout = '0'")
+            except Exception:
+                conn.rollback()
+                logger.info("md_analyzed column already exists or lock timeout — skipping ALTER TABLE")
             conn.commit()
     logger.info("Enrichment tables initialized")
 
@@ -121,16 +116,95 @@ def get_bestseller_products_for_keyword(keyword: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def get_all_keywords_ordered() -> list[str]:
-    """Get keywords ordered by total_results (for processing order)."""
+_NON_APPAREL_BLOCKLIST = [
+    "decorations", "decor", "stickers", "labels", "postcards", "poster",
+    "mug", "mugs", "cup", "cups", "tumbler", "candle", "ornament",
+    "figurine", "banner", "tablecloth", "napkin", "coaster", "magnet",
+    "keychain", "earring", "necklace", "bracelet", "rug", "carpet",
+    "curtain", "towel", "blanket", "pillow case", "pillowcase",
+    "phone case", "popsocket", "tote bag", "shower curtain",
+    "wall art", "canvas", "tapestry", "bedding", "comforter",
+    "sleeper gown", "bodysuit", "diaper", "bib",
+]
+
+
+def _is_tshirt_keyword(keyword: str) -> bool:
+    kw = keyword.lower()
+    for blocked in _NON_APPAREL_BLOCKLIST:
+        if blocked in kw:
+            return False
+    return True
+
+
+def get_all_keywords_ordered(reverse: bool = False) -> list[str]:
+    """Get t-shirt keywords ordered alphabetically.
+
+    Filters out non-apparel keywords (decorations, mugs, stickers etc).
+    Args:
+        reverse: if True, order Z→A (cloud runner) to avoid overlap with local (A→Z).
+    """
+    direction = "DESC" if reverse else "ASC"
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
+            cur.execute(f"""
                 SELECT DISTINCT keyword
                 FROM keyword_research_stats
-                ORDER BY keyword
+                ORDER BY keyword {direction}
             """)
-            return [r[0] for r in cur.fetchall()]
+            all_kw = [r[0] for r in cur.fetchall()]
+    filtered = [kw for kw in all_kw if _is_tshirt_keyword(kw)]
+    logger.info(f"Keywords: {len(filtered)} t-shirt (filtered {len(all_kw)-len(filtered)} non-apparel)")
+    return filtered
+
+
+def try_claim_keyword(keyword: str, runner_id: str) -> bool:
+    """Atomically claim a keyword for processing. Returns True if claimed.
+
+    Uses keyword_enrichment_locks table with ON CONFLICT to prevent
+    two runners (local vs cloud) from processing the same keyword.
+    """
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            try:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS keyword_enrichment_locks (
+                        keyword TEXT PRIMARY KEY,
+                        runner_id TEXT NOT NULL,
+                        claimed_at TIMESTAMPTZ DEFAULT NOW(),
+                        completed_at TIMESTAMPTZ
+                    )
+                """)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+
+            try:
+                cur.execute("""
+                    INSERT INTO keyword_enrichment_locks (keyword, runner_id)
+                    VALUES (%s, %s)
+                    ON CONFLICT (keyword) DO NOTHING
+                """, (keyword, runner_id))
+                conn.commit()
+                return cur.rowcount > 0
+            except Exception as e:
+                conn.rollback()
+                logger.warning(f"Claim failed for '{keyword}': {e}")
+                return False
+
+
+def release_keyword_lock(keyword: str, runner_id: str):
+    """Mark keyword as completed in the lock table."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            try:
+                cur.execute("""
+                    UPDATE keyword_enrichment_locks
+                    SET completed_at = NOW()
+                    WHERE keyword = %s AND runner_id = %s
+                """, (keyword, runner_id))
+                conn.commit()
+            except Exception:
+                conn.rollback()
 
 
 def save_enriched_product(product: dict):

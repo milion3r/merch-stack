@@ -16,7 +16,8 @@ from prefect import flow, get_run_logger
 
 from scrapers.keyword_research_flow import keyword_bs_check_flow, keyword_research_flow
 from scrapers.keyword_snowball_flow import keyword_snowball_flow
-from scrapers.workflow_settings import get_setting_int, init_settings_table
+from scrapers.keyword_research_db import update_workflow_progress
+from scrapers.workflow_settings import get_setting_int, init_settings_table, init_search_profiles_tables
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ def keyword_pipeline_flow(test_mode: bool = False, test_keyword: str = "") -> di
     log.info("=" * 60)
 
     init_settings_table()
+    init_search_profiles_tables()
 
     result = {
         "bs_check": {},
@@ -82,6 +84,8 @@ def keyword_pipeline_flow(test_mode: bool = False, test_keyword: str = "") -> di
     except Exception as e:
         log.error(f"Research failed: {e}")
         result["research"] = {"error": str(e)}
+        update_workflow_progress("keyword_research", status="sleeping",
+                                 current_step="error", current_keyword=None)
 
     # Phase 3: Snowball
     log.info("Phase 3: Snowball keyword extraction")
@@ -121,5 +125,8 @@ def keyword_pipeline_flow(test_mode: bool = False, test_keyword: str = "") -> di
     log.info("=" * 60)
     log.info("KEYWORD PIPELINE — Cycle complete")
     log.info("=" * 60)
+
+    update_workflow_progress("keyword_research", status="sleeping",
+                             current_step="done", current_keyword=None)
 
     return result

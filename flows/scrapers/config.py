@@ -11,7 +11,9 @@ _keys_dev = [k.strip() for k in os.getenv("RAPIDAPI_KEYS_DEV", "").split(",") if
 RAPIDAPI_KEYS = list(dict.fromkeys(_keys_main + _keys_dev))  # deduplicate, preserve order
 
 # Rate limiting
-RATE_LIMIT_PER_MIN = int(os.getenv("SCRAPING_RATE_LIMIT_PER_MIN", "16"))
+# Rate limiting — with 8 keys, each supports ~30 req/min via RapidAPI
+# Total budget: 8 keys × 30 = 240/min, use 60 (conservative, leaves headroom for concurrent flows)
+RATE_LIMIT_PER_MIN = int(os.getenv("SCRAPING_RATE_LIMIT_PER_MIN", "60"))
 MAX_RETRIES = int(os.getenv("SCRAPING_MAX_RETRIES", "3"))
 TIMEOUT_SECONDS = int(os.getenv("SCRAPING_TIMEOUT_SECONDS", "60"))
 CACHE_TTL = int(os.getenv("SCRAPING_CACHE_TTL_SECONDS", "3600"))

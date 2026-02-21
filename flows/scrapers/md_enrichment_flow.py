@@ -14,6 +14,7 @@ Products with BSR too high (skipped) are NOT saved to enriched table.
 import asyncio
 import json
 import logging
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -32,6 +33,8 @@ from scrapers.md_enrichment_db import (
     mark_keyword_analyzed,
     update_workflow_progress,
     get_conn,
+    try_claim_keyword,
+    release_keyword_lock,
 )
 
 # Defaults — overridden by DB settings at flow start
@@ -49,7 +52,14 @@ def parse_bsr_from_oxylabs(product_data: dict) -> dict:
     bsr = None
     bsr_cat = None
     # Try sales_rank (array of dicts with ladder)
-    for sr in content.get("sales_rank", content.get("sales_ranks", [])):
+    raw_ranks = content.get("sales_rank", content.get("sales_ranks", []))
+    if isinstance(raw_ranks, dict):
+        raw_ranks = [raw_ranks]
+    elif not isinstance(raw_ranks, list):
+        raw_ranks = []
+    for sr in raw_ranks:
+        if not isinstance(sr, dict):
+            continue
         ladder = sr.get("ladder", [])
         names = " ".join(n.get("name", "").lower() for n in ladder)
         if "clothing" in names or "fashion" in names:
@@ -58,10 +68,9 @@ def parse_bsr_from_oxylabs(product_data: dict) -> dict:
             break
     # Fallback: first rank
     if bsr is None:
-        ranks = content.get("sales_rank", content.get("sales_ranks", []))
-        if ranks:
-            bsr = ranks[0].get("rank")
-            ladder = ranks[0].get("ladder", [])
+        if raw_ranks and isinstance(raw_ranks[0], dict):
+            bsr = raw_ranks[0].get("rank")
+            ladder = raw_ranks[0].get("ladder", [])
             bsr_cat = ladder[-1].get("name") if ladder else None
 
     price = None
@@ -401,7 +410,7 @@ def _run_test_mode(test_keyword: str = "") -> dict:
     }
 
 
-@flow(name="md-enrichment-flow", log_prints=True)
+@flow(name="md-enrichment-flow", log_prints=True, timeout_seconds=7200)
 def md_enrichment_flow(test_mode: bool = False, test_keyword: str = "") -> dict:
     """Enrich keyword research products with MD/Oxylabs BSR data (batch optimized).
 
@@ -430,20 +439,33 @@ def md_enrichment_flow(test_mode: bool = False, test_keyword: str = "") -> dict:
     process_mode = get_setting("process_mode", "skip_high_bsr")
     auto_research_enabled = get_setting_bool("auto_research_enabled", True)
     auto_research_bsr = get_setting_int("auto_research_bsr_threshold", 500_000)
+    md_enabled = get_setting_bool("enrichment_md_enabled", True)
+    oxylabs_enabled = get_setting_bool("enrichment_oxylabs_enabled", True)
+
+    if not md_enabled and not oxylabs_enabled:
+        logger.error("Both MD and Oxylabs are DISABLED — nothing to enrich! Enable at least one source.")
+        return {"error": "no_sources_enabled", "keywords_processed": 0}
 
     logger.info(
         f"Settings: BSR_SKIP={BSR_SKIP_THRESHOLD:,}, CONSECUTIVE={BSR_SKIP_CONSECUTIVE}, "
         f"STALE={STALE_DAYS}d, MODE={process_mode}, AUTO_RESEARCH={'ON' if auto_research_enabled else 'OFF'} (<{auto_research_bsr:,})"
     )
+    logger.info(
+        f"Data sources: MD={'ON' if md_enabled else 'OFF'}, Oxylabs={'ON' if oxylabs_enabled else 'OFF'}"
+    )
 
-    md_client = MerchDominatorClient()
+    md_client = MerchDominatorClient() if md_enabled else None
     ox_client = OxylabsClient()
 
-    keywords = get_all_keywords_ordered()
+    # Determine keyword order: cloud runner uses reverse (Z→A) to avoid overlap with local (A→Z)
+    reverse_order = os.environ.get("ENRICHMENT_KEYWORD_ORDER", "asc").lower() == "reverse"
+    runner_id = os.environ.get("RUNNER_ID", "local")
+
+    keywords = get_all_keywords_ordered(reverse=reverse_order)
     if not keywords:
         logger.info("No keywords to process — exiting early")
         return {"keywords_processed": 0, "total_enriched": 0, "skipped": True}
-    logger.info(f"Keywords to process: {len(keywords)}")
+    logger.info(f"Keywords to process: {len(keywords)} (order={'Z→A' if reverse_order else 'A→Z'}, runner={runner_id})")
 
     total_enriched = 0
     total_skipped = 0
@@ -457,6 +479,11 @@ def md_enrichment_flow(test_mode: bool = False, test_keyword: str = "") -> dict:
         logger.info(f"\n{'='*60}")
         logger.info(f"[{kw_idx+1}/{len(keywords)}] BKW: '{keyword[:50]}'")
 
+        # Anti-duplicate: try to claim keyword (skip if another runner already took it)
+        if not try_claim_keyword(keyword, runner_id):
+            logger.info("  ⏭️ Skipped — already claimed by another runner")
+            continue
+
         update_workflow_progress("md_enrichment", current_keyword=keyword,
                                  items_done=kw_idx,
                                  progress_pct=round(kw_idx / len(keywords) * 100, 1))
@@ -465,41 +492,44 @@ def md_enrichment_flow(test_mode: bool = False, test_keyword: str = "") -> dict:
         if not products:
             logger.info("  No unanalyzed bestseller products, marking complete")
             mark_keyword_analyzed(keyword)
+            release_keyword_lock(keyword, runner_id)
             keywords_completed += 1
             continue
 
         logger.info(f"  {len(products)} products to enrich")
 
-        # --- BATCH MD FETCH (the big optimization) ---
+        # --- BATCH MD FETCH (skip entirely when MD disabled) ---
         asins = [p["asin"] for p in products]
-        batch_start = time.time()
+        md_map = {}
 
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            md_results, batch_stats = loop.run_until_complete(
-                md_client.batch_history(asins, concurrency=MD_BATCH_CONCURRENCY)
+        if md_enabled and md_client:
+            batch_start = time.time()
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                md_results, batch_stats = loop.run_until_complete(
+                    md_client.batch_history(asins, concurrency=MD_BATCH_CONCURRENCY)
+                )
+            except RuntimeError as e:
+                if "token expired" in str(e).lower():
+                    logger.error(f"MD TOKEN EXPIRED: {e}")
+                    update_workflow_progress("md_enrichment", status="error",
+                                             details={"error": str(e)})
+                    return {"error": str(e), "keywords_processed": keywords_completed}
+                raise
+            finally:
+                loop.close()
+
+            batch_elapsed = time.time() - batch_start
+            logger.info(
+                f"  MD batch: {batch_stats.found}/{batch_stats.total} found, "
+                f"{batch_stats.errors} errors, {batch_elapsed:.1f}s"
             )
-        except RuntimeError as e:
-            if "token expired" in str(e).lower():
-                logger.error(f"MD TOKEN EXPIRED: {e}")
-                update_workflow_progress("md_enrichment", status="error",
-                                         details={"error": str(e)})
-                return {"error": str(e), "keywords_processed": keywords_completed}
-            raise
-        finally:
-            loop.close()
+            md_map = {r.asin: r for r in md_results}
+        else:
+            logger.info("  MD disabled — skipping MD batch fetch")
 
-        batch_elapsed = time.time() - batch_start
-        logger.info(
-            f"  MD batch: {batch_stats.found}/{batch_stats.total} found, "
-            f"{batch_stats.errors} errors, {batch_elapsed:.1f}s"
-        )
-
-        # Map results by ASIN
-        md_map = {r.asin: r for r in md_results}
-
-        # --- Determine which need Oxylabs fallback ---
+        # --- Determine which need Oxylabs ---
         consecutive_high_bsr = 0
         bkw_enriched = 0
         bkw_skipped = 0
@@ -517,13 +547,18 @@ def md_enrichment_flow(test_mode: bool = False, test_keyword: str = "") -> dict:
                 bkw_skipped += 1
                 continue
 
-            # Determine if Oxylabs fallback needed
+            # Determine if Oxylabs needed
             needs_oxylabs = False
-            if not md_result or not md_result.found or md_result.data_points == 0:
-                needs_oxylabs = True
+            if not md_enabled:
+                # MD off → Oxylabs is the only source
+                needs_oxylabs = oxylabs_enabled
+                md_result = None
+            elif not md_result or not md_result.found or md_result.data_points == 0:
+                needs_oxylabs = oxylabs_enabled
             elif _is_stale(md_result.newest_date):
-                logger.info(f"    MD stale ({md_result.newest_date}), fallback to Oxylabs")
-                needs_oxylabs = True
+                if oxylabs_enabled:
+                    logger.info(f"    MD stale ({md_result.newest_date}), fallback to Oxylabs")
+                    needs_oxylabs = True
 
             result = enrich_single_product(
                 asin=asin,
@@ -612,6 +647,7 @@ def md_enrichment_flow(test_mode: bool = False, test_keyword: str = "") -> dict:
         total_enriched += bkw_enriched
         total_skipped += bkw_skipped
         keywords_completed += 1
+        release_keyword_lock(keyword, runner_id)
 
         logger.info(
             f"  BKW done: enriched={bkw_enriched}, skipped={bkw_skipped}"

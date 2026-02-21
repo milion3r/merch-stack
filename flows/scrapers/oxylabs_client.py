@@ -22,6 +22,51 @@ from .config import (
 logger = logging.getLogger(__name__)
 
 
+# --- Response helpers ---
+
+def safe_parse_content(content: dict | list | None, key: str = "organic") -> list:
+    """Safely extract results from Oxylabs API response content.
+
+    The API sometimes returns content["results"] as a list instead of dict,
+    or may return unexpected types. This helper normalizes the response.
+
+    Args:
+        content: The parsed API response content (usually from results[0]["content"])
+        key: The key to extract from results dict (default: "organic")
+
+    Returns:
+        List of results, empty list if parsing fails
+    """
+    if content is None:
+        return []
+
+    # content might be a string that needs parsing
+    if isinstance(content, str):
+        try:
+            import json
+            content = json.loads(content)
+        except (json.JSONDecodeError, TypeError):
+            return []
+
+    # Direct list of items (API sometimes returns this)
+    if isinstance(content, list):
+        return content
+
+    if not isinstance(content, dict):
+        return []
+
+    # Standard dict path: content["results"]["organic"]
+    results = content.get("results", {})
+    if isinstance(results, list):
+        # API returned results as list directly
+        return results
+    if isinstance(results, dict):
+        items = results.get(key, [])
+        return items if isinstance(items, list) else []
+
+    return []
+
+
 # --- Middleware ---
 
 class StripAuthMiddleware(RotatorMiddleware):
@@ -182,7 +227,8 @@ class OxylabsClient:
     def search_products(self, query: str, domain: str = None, pages: int = 1,
                         start_page: int = 1, category_id: str = None,
                         sort_by: str = None, seller: str = None,
-                        price_min: float = None, price_max: float = None) -> dict:
+                        price_min: float = None, price_max: float = None,
+                        extra_refinements: list[str] = None) -> dict:
         """amazon_search — 48 products/page.
         
         Args:
@@ -190,6 +236,7 @@ class OxylabsClient:
                      'price_high_to_low', 'average_review', 'most_recent'
             seller: Amazon merchant ID filter (e.g. 'ATVPDKIKX0DER' for Amazon.com)
             price_min/price_max: price range filter in dollars (converted to cents)
+            extra_refinements: list of Amazon refinement strings (department, gender, theme, etc.)
         """
         payload = {
             "source": "amazon_search",
@@ -206,9 +253,17 @@ class OxylabsClient:
             context.append({"key": "sort_by", "value": sort_by})
         if seller:
             context.append({"key": "merchant_id", "value": seller})
+
+        # Build refinements list (price + extra filters merged into one list)
+        all_refinements = []
         if price_min is not None or price_max is not None:
             price_str = f"{int((price_min or 0) * 100)}-{int((price_max or 9999) * 100)}"
-            context.append({"key": "refinements", "value": [f"p_36:{price_str}"]})
+            all_refinements.append(f"p_36:{price_str}")
+        if extra_refinements:
+            all_refinements.extend(extra_refinements)
+        if all_refinements:
+            context.append({"key": "refinements", "value": all_refinements})
+
         if context:
             payload["context"] = context
         return self._post(payload)

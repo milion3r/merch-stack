@@ -22,7 +22,7 @@ def _get_pool():
     global _pool
     if _pool is None or _pool.closed:
         _pool = psycopg2.pool.SimpleConnectionPool(
-            minconn=2, maxconn=10,
+            minconn=1, maxconn=3,
             host=DB_HOST, port=DB_PORT, dbname=DB_NAME,
             user=DB_USER, password=DB_PASSWORD,
         )
@@ -98,6 +98,24 @@ def init_keyword_research_tables():
                 CREATE INDEX IF NOT EXISTS idx_krp_sort ON keyword_research_products(sort_type);
                 CREATE INDEX IF NOT EXISTS idx_krs_keyword ON keyword_research_stats(keyword);
                 CREATE INDEX IF NOT EXISTS idx_kq_status ON keyword_queue(status);
+            """)
+            conn.commit()
+
+            # Migration: add priority + focus_tag to existing keyword_queue
+            for col, defn in [
+                ("priority", "INTEGER NOT NULL DEFAULT 0"),
+                ("focus_tag", "TEXT"),
+            ]:
+                try:
+                    cur.execute(f"ALTER TABLE keyword_queue ADD COLUMN {col} {defn}")
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+
+            # Create indexes that depend on migrated columns
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_kq_priority ON keyword_queue(priority DESC, created_at ASC);
+                CREATE INDEX IF NOT EXISTS idx_kq_focus ON keyword_queue(focus_tag);
             """)
             conn.commit()
     logger.info("Keyword research tables initialized")
@@ -221,10 +239,11 @@ def get_queued_keywords(status: str = "queued") -> list[dict]:
     with get_conn() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute("""
-                SELECT id, keyword, status, total_results, checked_at, created_at
+                SELECT id, keyword, status, total_results, priority, focus_tag,
+                       checked_at, created_at
                 FROM keyword_queue
                 WHERE status = %s
-                ORDER BY created_at ASC
+                ORDER BY priority DESC, created_at ASC
             """, (status,))
             return cur.fetchall()
 
@@ -234,9 +253,11 @@ def get_all_queue() -> list[dict]:
     with get_conn() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute("""
-                SELECT id, keyword, status, total_results, checked_at, created_at
+                SELECT id, keyword, status, total_results, priority, focus_tag,
+                       checked_at, created_at
                 FROM keyword_queue
                 ORDER BY
+                    priority DESC,
                     CASE status
                         WHEN 'queued' THEN 0
                         WHEN 'bs_check' THEN 1
@@ -268,17 +289,44 @@ def update_keyword_status(keyword: str, status: str, total_results: int = None):
 
 
 def get_next_keywords_to_process() -> list[str]:
-    """Get keywords ready for full scraping (auto_approved + approved)."""
+    """Get keywords ready for full scraping (auto_approved + approved).
+    Ordered by priority (highest first), then approved before auto_approved, then FIFO.
+    """
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT keyword FROM keyword_queue
                 WHERE status IN ('auto_approved', 'approved')
                 ORDER BY
+                    priority DESC,
                     CASE status WHEN 'approved' THEN 0 ELSE 1 END,
                     created_at ASC
             """)
             return [r[0] for r in cur.fetchall()]
+
+
+def set_keyword_priority(keyword_pattern: str, priority: int, focus_tag: str = None):
+    """Set priority and optional focus_tag for keywords matching pattern.
+    Use SQL ILIKE pattern (% for wildcard).
+    """
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            if focus_tag is not None:
+                cur.execute("""
+                    UPDATE keyword_queue
+                    SET priority = %s, focus_tag = %s
+                    WHERE keyword ILIKE %s
+                """, (priority, focus_tag, keyword_pattern))
+            else:
+                cur.execute("""
+                    UPDATE keyword_queue
+                    SET priority = %s
+                    WHERE keyword ILIKE %s
+                """, (priority, keyword_pattern))
+            updated = cur.rowcount
+            conn.commit()
+    logger.info(f"Set priority={priority} tag={focus_tag} for {updated} keywords matching '{keyword_pattern}'")
+    return updated
 
 
 def update_workflow_progress(workflow: str, **kwargs):
